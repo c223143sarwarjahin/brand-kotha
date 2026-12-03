@@ -8,6 +8,74 @@
 
 ---
 
+## 2026-12-04 — Senior Engineering Review of the 12-Phase Implementation Plan
+
+### Summary
+Completed a full senior-level review of [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) against [BrandKotha_PRD_and_TRD_v2.md](BrandKotha_PRD_and_TRD_v2.md), [ARCHITECTURE.md](ARCHITECTURE.md), the 30-screen UI/UX v2.0 prototype, and the live repository state at `9ce803c`. Verdict: **not approvable as-is** — findings and a re-sequenced plan recorded in [IMPLEMENTATION_PLAN_REVIEW.md](IMPLEMENTATION_PLAN_REVIEW.md). **6 blockers, 12 high-severity, 18 medium-severity findings.**
+
+### Work Completed
+- **Baseline re-verification:** independently confirmed every claim in the plan's §1 audit table (`uuid4` vs UUIDv7 at `models/base.py:26`, stubbed `/health/ready`, zero domain modules at 842 LOC of Python, blue/indigo Tailwind tokens, 30 screens + 60 screenshots, prototype tokens `#059669`/`#ecfdf5`/`#fafaf9`/`#0f172a`). The audit is accurate and not padded.
+- **Blockers identified (Phase 0 cannot start):**
+  - No pinned Python toolchain — only Python 3.14 exists on the dev machine and `scripts/setup.sh` builds its venv from it, against `passlib` (dead on 3.13+), `asyncpg`, `psycopg2-binary` and `greenlet`; `requirements.txt` is all `>=` floors with no lockfile, contradicting TRD §3.
+  - No task anywhere builds the pytest integration harness that Phases 2–8 all gate on (`conftest.py`, test-DB lifecycle, `get_db` override, Redis double, factories).
+  - `make test` runs `python -m unittest discover`, not pytest — verified currently **red**, and silently skipping every async test; the repo has two incompatible test styles.
+  - GitHub Actions CI is scheduled for Phase 12, leaving eleven phases ungated.
+  - Phase 0's own `ruff` / `mypy --strict` gate fails on existing unused imports and the absent `[tool.mypy]` config.
+  - No application host is named anywhere, and "100% free" conflicts with binding the paid `brandkotha.com` domain (PRD Stage 5).
+- **High-severity design findings:** `sort_by=match_score` is unimplementable as written (Python-computed score + SQL pagination; TRD §10's "mirrored in SQL" was dropped) · one `profiles` table cannot serve Brands (`niche`/`platform`/`followers_count` are NOT NULL, and PRD §7.2's brand fields have no columns) · canonical per-pair chat threads contradict the campaign-context chat UI · `charge_enabled` has two sources of truth with no caching strategy · the review gate (`ACCEPTED`) makes PRD §2.2's verified-reputation claim unenforceable · `avg_rating` recompute has no mechanism and admin hide-review forgets it entirely · migration 002 must create `pg_trgm` itself (CI has no init script) · models and `001_initial_schema.py` have already drifted (every enum column is an unconstrained `String(50)`) · `Dockerfile.api` lacks `libmagic1` and runs as root · the frontend is serialized behind nine backend phases with 19 screens on one person · `make codegen` runs once at Phase 8 and `generate-client.sh` is broken (`|| true` masking a bad cwd) · nothing stands up the staging environment that release Stage 3 depends on.
+- **Re-sequenced plan proposed:** a decision gate, then parallel backend (A0–A8) and frontend (B0–B4) tracks with contract-first handover, a dedicated staging phase, and a final verification phase — with rebalanced Team A ownership and per-phase docs-sync gates.
+- **Documentation drift flagged for correction:** PRD/TRD still specify Next.js 14 (repo is Next 15 + React 19), TRD §11 specifies `bleach` (plan picks `nh3`), TRD §4 specifies an opaque random refresh token (plan implements a JWT with `jti`), and `README.md:243` carries a broken `file:///home/sarwar/projects/...` link.
+- **Open decisions escalated:** deployment target & budget, review gating, chat threading model, and brand-profile schema — all four block the `002` migration or the infrastructure work.
+
+### Decisions Taken (now ADR 005–009 in [ARCHITECTURE.md](ARCHITECTURE.md))
+- **ADR 005 — Review gating:** reviews require an `APPROVED` deliverable, with an `ACCEPTED` + 7-day fallback. Amends PRD §8.3, which as written let a brand post 1★ before any work existed and let a creator farm 5★ in under a minute.
+- **ADR 006 — Chat threading:** canonical one-thread-per-user-pair retained, campaign context delivered via a deal switcher in the chat header. No schema change; history stays continuous across repeat collaborations.
+- **ADR 007 — Brand profiles:** separate `brand_profiles` table. `profiles` keeps its creator-shaped NOT NULL guarantees instead of taking placeholder platform/follower values for brands.
+- **ADR 008 — Argon2id parameters are environment-scoped:** 19 MiB / t=2 / p=1 (OWASP minimum) on trial hardware, TRD §4's 64 MiB / t=3 / p=4 only where the instance can carry it. On a 512 MB / 0.1 CPU host the TRD values make the login endpoint a self-inflicted DoS vector; the cost factor is stored with the hash so raising it later rehashes transparently.
+- **ADR 009 — Deployment topology:** Render (API) + Cloudflare Workers/Pages (web) + Neon (Postgres) + Render Key Value (Redis) + R2 (media) + Resend/Brevo (email), behind Cloudflare DNS/TLS/WAF. **Celery, Celery Beat, `failed_jobs` and Web Push deferred to R1.1.**
+
+### Hosting Research (verified December 2026)
+- Oracle Cloud Always Free unavailable at signup (checked by Sarwar); Neon selected for PostgreSQL.
+- **Vercel excluded:** the Hobby plan has been restricted to non-commercial personal use since its September 2026 fair-use update (ToS §4), and BrandKotha monetizes. Cloudflare's free plan carries no commercial-use restriction (its only relevant caveat — no card data collected on a free-plan property — does not apply, since the BD gateways host their own checkout).
+- **Render free tier:** 512 MB / 0.1 CPU, spin-down after 15 min (~60 s wake), 750 instance-hours per *workspace* — enough for exactly one always-warm service, mitigated by a free 10-minute warm-ping. **No background workers on free at all** (paid compute only), which is what forced the Celery deferral rather than any WebSocket limitation. Free Key Value is 25 MB and **not persisted to disk**, so `users.status` in PostgreSQL is authoritative for suspension and the Redis key is only a fast path.
+- **Managed free Redis rejected as a broker:** Upstash's Pub/Sub is HTTP-based and unsuited to persistent `SUBSCRIBE`, and Celery's broker polling would exhaust its 500K-commands/month free quota within days.
+
+### ADR 008 Ratified & Work Allocation Issued
+- **ADR 008 ratified by Sarwar Jahin:** Argon2id cost parameters are environment-scoped — OWASP minimum (19 MiB / t=2 / p=1) on the trial host, TRD §4's 64 MiB / t=3 / p=4 only on hardware that can carry it. TRD §4 is amended accordingly; the cost factor is stored alongside each hash so raising it later rehashes transparently with no migration and no password resets.
+- **Created [WORK_ALLOCATION.md](WORK_ALLOCATION.md)** as a standalone companion to the plan. Sarwar Jahin owns the entire critical path — A0 foundation, A1 migration `002`, A2 auth, the A4 marketplace loop, the A5 review path, A6 chat, the A7 billing engine, the A8 admin core, B0 design system and shell, B1 onboarding, the primary B2/B3/B4 portal screens, Phase C deployment, and the Phase D security audit and go-live verdict — so that completing it yields a fully demonstrable product on its own.
+- **Every other member owns whole backend modules end to end**, not additions to shipped endpoints. Made safe by dependency inversion: A0 now also ships the `EmailProvider`, `PaymentGateway` and `MediaStorage` protocols with trivial stubs, so the critical path never waits on an implementation while each implementation remains real engineering.
+  - **Akash:** `media` (S3/MinIO/R2 adapter, presign, magic-byte verification, EXIF stripping), `discovery` (filters, `pg_trgm` search, sorting, featured pinning, media-kit payload), `shortlists`, `moderation` (blocks with REST + WS enforcement, disputes, the two-revision workflow, admin moderation surfaces), plus the `SSLCommerzGateway` and `AamarPayGateway` adapters and three frontend screens.
+  - **Kalpona:** `analytics` (off-request-path event writer plus the admin funnel and D7/D30 retention aggregation), full ownership of `seed.py` and the shared test factories and `make create-admin`, then landing content, four-state polish, Bengali/English typography, the 30-screen parity audit and legal pages.
+  - **Rawfun:** `notifications` (Resend and Brevo adapters with retry policy and responsive bilingual HTML templates), the scheduled-jobs module (`run-scheduled`: membership and boost expiry, payment reconciliation, `Asia/Dhaka` clock-edge correctness), the `audit` viewer with filtering and CSV export, the `BkashTokenizedGateway` adapter, and the Playwright/axe/k6/Lighthouse verification suites.
+- The three real BD gateway adapters sit deliberately off the critical path: `MockSandboxGateway` proves the billing engine correct, so the adapters can land whenever sandbox credentials arrive — which may require a trade licence and is outside the team's control.
+- Migration `002` creates `user_blocks`, `shortlists`, `disputes` and `analytics_events`, so all three teammates have schema to build against the moment A1 lands rather than waiting on later phases.
+- [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) §5 and [README.md](../README.md) now point at the allocation document.
+
+### Plan v3.0 Issued
+- Rewrote [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) as **v3.0**: eight locked decisions, a verified free stack, the deployment topology with its six accepted constraints, parallel backend (**A0–A8**) and frontend (**B0–B4**) tracks, a dedicated staging phase (**C**) and a verification/go-live phase (**D**), rebalanced Team A ownership, an explicit R1.1 deferral table, and risk-register deltas.
+- Key corrections carried into v3.0: `uv` + Python 3.12 pin + committed lockfile · the pytest harness that six phases silently depended on · `make test` switched off `unittest` · CI moved from Phase 12 to A0 · the match-score ranking resolved as a SQL expression with parity fixtures · `pg_trgm` created inside migration `002` · the `001` enum/index drift repaired · the single-statement review-aggregate recompute shared with admin hide-review · `libmagic1` + non-root + HEALTHCHECK in the API image · `images.remotePatterns` narrowed from `"**"` · `make codegen` in every backend phase gate · a real restore drill as a Phase C exit condition.
+- Documentation synchronised: [ARCHITECTURE.md](ARCHITECTURE.md) (ADR 005–009 + roadmap banner), [README.md](../README.md) (review-doc pointer, two broken `file:///home/sarwar/projects/...` links fixed), and this log.
+
+---
+
+## 2026-12-04 — Production Implementation Plan (12-Phase Free-Stack Roadmap)
+
+### Summary
+Completed a full-codebase audit across `apps/api`, `apps/web`, `packages/api-client`, `docker/`, and `docs/`, and authored the step-by-step [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) covering all 30 screens, backend modules, security controls, CI/CD gates, and 100% free/OSS infrastructure choices required to take BrandKotha to production.
+
+### Work Completed
+- **Codebase & Gap Audit:**
+  - Verified existing `001_initial_schema.py`, `matching/engine.py`, `core/` scaffolding, and Next.js 15 mockup routes against [BrandKotha_PRD_and_TRD_v2.md](BrandKotha_PRD_and_TRD_v2.md) and the 30-screen UI/UX v2.0 prototype.
+  - Identified exact gaps: `uuid4` vs. true UUIDv7 PKs, unimplemented `002_prototype_alignment` migration, stubbed `/api/v1/health/ready`, unimplemented domain modules (`auth`, `profiles`, `media`, `campaigns`, `pitches`, `collaborations`, `chat` WS, `reviews`, `moderation`, `notifications`, `billing`, `admin`, `workers`), `openapi-typescript` codegen wiring, and the Next.js UI/UX v2.0 emerald/teal port.
+- **100% Free & Popular Stack Standardization:**
+  - Standardized on free, industry-standard OSS packages (`pyjwt[crypto]`, `pwdlib[argon2]`, `uuid6`, `nh3`, `boto3`, `pillow`, `python-magic`, `structlog`, `prometheus-fastapi-instrumentator`, `zod`, `react-hook-form`, `sonner`, `chart.js`, `@playwright/test`) and free infra/tiers (**MinIO**, **Mailpit**, **Cloudflare Free DNS/WAF**, **Cloudflare R2 Free Tier**, **Brevo/Resend Free Tier**, **VAPID Web Push**, and BD gateway sandboxes behind `charge_enabled = False`).
+- **12-Phase Execution Roadmap:**
+  - Documented Phases 0–12 in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) with explicit exit gates (`ruff`, `mypy --strict`, `bandit`, `pip-audit`, `pytest >= 85%`, Playwright `375x812` & `1440x900` visual parity) and Team A ownership mapping.
+- **Documentation Sync:**
+  - Linked [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) across `README.md`, `docs/ARCHITECTURE.md`, and `docs/sarwar_logs.md`.
+
+---
+
 ## 2026-12-04 — UI/UX v2.0 Prototype Audit, Fixes, Screenshots & Documentation Sync
 
 ### Summary

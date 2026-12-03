@@ -224,13 +224,13 @@ pnpm install
 ## 🔑 Key Architectural Concepts
 
 ### 1. Deterministic 100-Point Match Score
-Located in [`apps/api/app/modules/matching/engine.py`](file:///home/sarwar/projects/brand-kotha/apps/api/app/modules/matching/engine.py):
+Located in [`apps/api/app/modules/matching/engine.py`](apps/api/app/modules/matching/engine.py):
 * **Niche Alignment (50 Points):** $+50$ if creator niche matches campaign category; $0$ otherwise.
 * **Platform Alignment (25 Points):** $+25$ if creator platform matches campaign platform; $0$ otherwise.
 * **Budget & Rate Fit (25 Points):** $+25$ if creator rate $\le$ campaign budget; $+12$ if within $20\%$ negotiable threshold; $0$ otherwise.
 
 ### 2. Built-in Monetization Switch (`charge_enabled`)
-* Located in [`.env`](file:///home/sarwar/projects/brand-kotha/.env) and database singleton `platform_settings`:
+* Located in `.env` and database singleton `platform_settings`:
   * `CHARGE_ENABLED=False` $\rightarrow$ Platform runs 100% free during trial cohorts to build search liquidity in Dhaka & Chattogram.
   * `CHARGE_ENABLED=True` $\rightarrow$ Activates paywall for creator/brand monthly subscriptions, profile/campaign boosts, and transaction commissions via bKash, SSLCommerz, and aamarPay.
 
@@ -243,6 +243,9 @@ Located in [`apps/api/app/modules/matching/engine.py`](file:///home/sarwar/proje
 
 ## 📚 Project Documentation
 
+* 🗺️ **[Master Production Implementation Plan](docs/IMPLEMENTATION_PLAN.md)**: 12-phase step-by-step execution roadmap, free/OSS stack selections, exit gates, and Team A ownership.
+* 🔍 **[Implementation Plan Engineering Review](docs/IMPLEMENTATION_PLAN_REVIEW.md)**: Senior review of the roadmap — blockers, design rework, re-sequenced parallel tracks, and the open decisions that gate Phase 0.
+* 🧑‍💻 **[Team A Work Allocation](docs/WORK_ALLOCATION.md)**: Who owns which phase, and what the product still does if an additive track has not landed yet.
 * 📖 **[Comprehensive PRD & TRD v2.0](docs/BrandKotha_PRD_and_TRD_v2.md)**: Full requirements, personas, workflows, database schema dictionary, and launch criteria.
 * 🏛️ **[Architecture & ADR Guide](docs/ARCHITECTURE.md)**: Layer boundaries, WebSocket real-time messaging, and design decisions.
 * 🎨 **[Interactive UI/UX v2.0 Prototype](docs/brandkotha_bangladesh_s_1_brand_creator_collaboration_marketplace_ui_ux_prototype.html)**: Complete 30-screen, 4-portal clickable prototype (`Desktop` + `375px Mobile` preview).
