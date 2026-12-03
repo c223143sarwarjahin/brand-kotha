@@ -18,10 +18,10 @@
 | Attribute | Specification Details |
 | :--- | :--- |
 | **Product Name & Domain** | BrandKotha (Planned Production Domain: `brandkotha.com`) |
-| **Document Version & Status** | **Version 2.0** — Production Engineering Baseline (Upgraded from v1.0 Prototype Baseline by Mariam Hasan Raisha) |
-| **Date of Publication** | 26 October 2026 |
+| **Document Version & Status** | **Version 2.0** — Production Engineering Baseline + Interactive 30-Screen UI/UX v2.0 Prototype (Upgraded from v1.0 Prototype Baseline by Mariam Hasan Raisha) |
+| **Date of Publication** | 26 October 2026 *(Updated 4 December 2026 with UI/UX v2.0 Prototype & Schema Alignment)* |
 | **Template Standard** | Aligned with the Brand–Creator Freelancing Marketplace PRD & TRD Documentation Checklist (Part 1: PRD & Part 2: TRD) |
-| **Current State vs. Target** | Transitioning from single-page HTML/JS prototype (hosted on claude.ai + local browser demo) to a dedicated FastAPI + PostgreSQL + Next.js production platform. |
+| **Current State vs. Target** | Transitioned from v1.0 claude.ai prototype to a 30-screen interactive HTML UI/UX v2.0 prototype (`docs/brandkotha_..._ui_ux_prototype.html`, verified with 60 desktop/mobile screenshots in `docs/screenshots/`) and a FastAPI + PostgreSQL 16 + Redis 7 + Next.js production monorepo. |
 
 *Prepared by Team A (Kalpona Koly, Mahir Tajuar Akash, Rawfun Shovon, Sarwar Jahin) · Chattogram / Dhaka, Bangladesh · Strict Zero-Overcommitment Engineering Standard.*
 
@@ -202,7 +202,7 @@ The entire monetization subsystem is governed by the server-side configuration f
 | **Mobile Responsiveness** | 100% functional layout integrity down to 375px viewport width (iPhone SE / compact Android baseline), touch targets ≥ 44x44px, First Contentful Paint (FCP) < 1.8s on 4G connections. |
 | **Availability & Recovery** | 99.5% monthly uptime SLA. Recovery Point Objective (RPO) ≤ 15 minutes via continuous PostgreSQL WAL archiving; Recovery Time Objective (RTO) ≤ 60 minutes. |
 | **Security & Privacy** | TLS 1.3 in transit; AES-256 at rest; Argon2id password hashing; strict server-side row-level authorization; zero client-side payment activation; OWASP Top 10 compliance. |
-| **Localization & Timezone** | Native UTF-8 support for English and Bengali script (Noto Sans Bengali), currency formatted in BDT (৳), timestamps stored in UTC (`TIMESTAMPTZ`) and rendered in `Asia/Dhaka` (UTC+06:00). |
+| **Localization & Timezone** | Native UTF-8 support for English and Bengali script (`Inter`, `Plus Jakarta Sans`, and `Noto Sans Bengali`), currency formatted in BDT (৳), timestamps stored in UTC (`TIMESTAMPTZ`) and rendered in `Asia/Dhaka` (UTC+06:00). |
 
 ---
 
@@ -357,6 +357,16 @@ The PostgreSQL 16 schema normalizes the 7 core entities from the v1.0 specificat
 | **6. `reviews`** | `id` (UUID PK), `application_id` (UUID FK → `applications.id`), `from_user_id` (UUID FK → `users.id`), `to_user_id` (UUID FK → `users.id`), `stars` (SMALLINT), `comment` (TEXT), `is_hidden` (BOOL DEFAULT FALSE), `created_at` (TIMESTAMPTZ). | **One Review Per Side Constraint:** `UNIQUE(application_id, from_user_id)`.<br/>`CHECK (stars BETWEEN 1 AND 5)`.<br/>`CHECK (from_user_id <> to_user_id)`. |
 | **7. `payments`** | `id` (UUID PK), `user_id` (UUID FK → `users.id`), `kind` (ENUM: MEMBERSHIP, BOOST_PROFILE, BOOST_CAMPAIGN, SPONSORED_BANNER, VERIFIED_BADGE, LEAD_FEE, DEAL_COMMISSION), `item_target_id` (UUID NULL), `amount_bdt` (INT), `gateway_provider` (VARCHAR 40), `gateway_trx_id` (VARCHAR 120), `idempotency_key` (VARCHAR 120), `raw_webhook_payload` (JSONB), `status` (ENUM: PENDING, CONFIRMED, REJECTED, REFUNDED), `reviewed_by` (UUID NULL), `created_at`, `confirmed_at`. | `UNIQUE(gateway_provider, gateway_trx_id)`.<br/>`UNIQUE(idempotency_key)`.<br/>Index: `idx_payments_user_status` (`user_id`, `status`, `created_at DESC`). |
 | **8. `platform_settings` & `audit_logs`** | **`platform_settings`:** Singleton row (`id = 1`) storing `charge_enabled` (BOOL DEFAULT FALSE), `commission_pct` (NUMERIC 4,2 DEFAULT 10.00), `lead_fee_bdt` (INT DEFAULT 199), `creator_membership_bdt` (299), `brand_membership_bdt` (999), `brand_premium_bdt` (2499), `payment_instructions` (JSONB).<br/><br/>**`audit_logs`:** `id`, `actor_id`, `action`, `entity_type`, `entity_id`, `diff_json`, `ip_address`, `created_at`. | **Singleton constraint on `platform_settings`:** `CHECK (id = 1)`.<br/>Append-only index on `audit_logs` (`created_at DESC`, `actor_id`). |
+
+### 5.1 Planned Schema Extensions (UI/UX v2.0 Prototype Alignment — Next Migration)
+
+Migration `001_initial_schema.py` establishes the 8 core tables above (`users`, `profiles`, `campaigns`, `applications`, `conversations`/`messages`, `reviews`, `payments`, `platform_settings`/`audit_logs`). Based on the validated 30-screen UI/UX v2.0 prototype (`docs/brandkotha_..._ui_ux_prototype.html`), the following additive columns and post-MVP tables are scheduled for the next Alembic migration (`002_prototype_alignment`):
+
+* **`profiles`:** `city` (VARCHAR 60), `engagement_rate` (VARCHAR 16 / NUMERIC).
+* **`campaigns`:** `deadline` (DATE), `content_format` (VARCHAR 120), `objective` (VARCHAR 180), `dos` (TEXT), `donts` (TEXT), `references` (JSONB moodboard/video links), `screening_question` (TEXT).
+* **`applications`:** `screening_answer` (TEXT), `proof_url` (VARCHAR 500), `deliverable_status` (ENUM: `IN_PROGRESS`, `SUBMITTED`, `APPROVED` — Phase 1.1 deliverables tracker).
+* **`platform_settings`:** Explicit configurable columns/JSONB keys for `profile_boost_bdt` (199), `campaign_boost_bdt` (499), `sponsored_banner_bdt` (1499), and `verified_badge_bdt` (499).
+* **Operational & Trust Tables:** `disputes` (linked to `applications` for the 2-revision escalation workflow) and `failed_jobs` (dead-letter queue replay table referenced in TRD §13).
 
 ---
 

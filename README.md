@@ -15,8 +15,8 @@ A dedicated, mobile-first two-sided freelancing and PR collaboration marketplace
 > **Note for Developers & Teammates:**  
 > The project is currently at the **Architectural Scaffolding & Database Baseline** stage:
 > * **Backend:** PostgreSQL 16 database models (8 tables) and Alembic migration `001_initial_schema` are active and applied. The core configuration, Argon2id security helpers, and the 50/25/25 Matching Engine are implemented and unit-tested. The API currently exposes `/` and `/api/v1/health` checks.
-> * **Frontend:** The Next.js 15 mobile-first web app is structured with App Router layouts and routes (`/`, `/campaigns`, `/creators`, `/login`, `/register`, `/admin`). **The data currently rendered on the web pages is static mockup data** used to validate mobile-first UX and layouts.
-> * **Next Sprint:** Implementing domain REST endpoints (`/api/v1/auth`, `/api/v1/campaigns`, `/api/v1/creators`, `/api/v1/pitches`) and replacing frontend static mockups with live TanStack Query API calls.
+> * **Frontend:** The Next.js 15 mobile-first web app is structured with App Router layouts and routes (`/`, `/campaigns`, `/creators`, `/login`, `/register`, `/admin`) using initial static mockup data. A complete **30-screen interactive UI/UX v2.0 prototype** (`docs/brandkotha_bangladesh_s_1_brand_creator_collaboration_marketplace_ui_ux_prototype.html`) and **60 Desktop/Mobile screenshots** (`docs/screenshots/`) are now finalized as the visual reference for Sprint 2.
+> * **Next Sprint:** Extending DB models with prototype brief/deliverable fields, implementing domain REST endpoints (`/api/v1/auth`, `/api/v1/campaigns`, `/api/v1/creators`, `/api/v1/pitches`), and porting the UI/UX v2.0 design system into `apps/web` with live TanStack Query calls.
 
 ---
 
@@ -41,10 +41,13 @@ brand-kotha/
 ├── packages/
 │   └── api-client/          # Auto-generated TypeScript API SDK (@brandkotha/api-client)
 ├── docker/                  # Docker Compose (PostgreSQL 16, Redis 7, Dev Containers)
-├── docs/                    # Official PRD, TRD v2.0, ER Diagrams & Architecture Records
+├── docs/                    # Official PRD, TRD v2.0, UI/UX Prototype, Screenshots & Logs
 │   ├── BrandKotha_PRD_and_TRD_v2.md
+│   ├── BrandKotha_PRD_and_TRD_v2.pdf
 │   ├── ARCHITECTURE.md
-│   └── BrandKotha_PRD_and_TRD_v2.pdf
+│   ├── brandkotha_bangladesh_s_1_brand_creator_collaboration_marketplace_ui_ux_prototype.html
+│   ├── screenshots/         # 30 Desktop (1440x900) + 30 Mobile (375x812) screenshots
+│   └── sarwar_logs.md       # Contributor work log (Sarwar Jahin)
 ├── scripts/                 # Bootstrap & Client Generation Scripts
 │   ├── setup.sh
 │   └── generate-client.sh
@@ -242,6 +245,9 @@ Located in [`apps/api/app/modules/matching/engine.py`](file:///home/sarwar/proje
 
 * 📖 **[Comprehensive PRD & TRD v2.0](docs/BrandKotha_PRD_and_TRD_v2.md)**: Full requirements, personas, workflows, database schema dictionary, and launch criteria.
 * 🏛️ **[Architecture & ADR Guide](docs/ARCHITECTURE.md)**: Layer boundaries, WebSocket real-time messaging, and design decisions.
+* 🎨 **[Interactive UI/UX v2.0 Prototype](docs/brandkotha_bangladesh_s_1_brand_creator_collaboration_marketplace_ui_ux_prototype.html)**: Complete 30-screen, 4-portal clickable prototype (`Desktop` + `375px Mobile` preview).
+* 🖼️ **[Prototype Screenshots](docs/screenshots/)**: Full-page `desktop/` (`1440×900`) and `mobile/` (`375×812`) captures across all 30 screens.
+* 📝 **[Contributor Engineering Logs — Sarwar Jahin](docs/sarwar_logs.md)**: Dated engineering & verification log.
 
 ---
 

@@ -18,10 +18,13 @@ brand-kotha/
 ├── packages/
 │   └── api-client/          # Auto-generated typed TypeScript SDK (@brandkotha/api-client)
 ├── docker/                  # Local PostgreSQL 16 & Redis 7 container configs
-├── docs/                    # PRD, TRD v2.0, Architecture blueprints & ER diagrams
+├── docs/                    # PRD, TRD v2.0, UI/UX Prototype, Screenshots & Logs
 │   ├── BrandKotha_PRD_and_TRD_v2.md
+│   ├── BrandKotha_PRD_and_TRD_v2.pdf
 │   ├── ARCHITECTURE.md
-│   └── BrandKotha_PRD_and_TRD_v2.pdf
+│   ├── brandkotha_bangladesh_s_1_brand_creator_collaboration_marketplace_ui_ux_prototype.html
+│   ├── screenshots/         # 60 verified captures (30 Desktop 1440x900 + 30 Mobile 375x812)
+│   └── sarwar_logs.md       # Contributor engineering log (Sarwar Jahin)
 ├── scripts/                 # Bootstrap & code generation scripts
 ├── Makefile                 # Standard developer command interface
 └── turbo.json               # Monorepo build pipeline & dependency graph
@@ -103,10 +106,12 @@ Primary keys utilize time-ordered **UUIDv7** for indexing locality and zero ID-g
 | **Database Schema** | **Applied & Active** | Alembic migration `001_initial_schema.py` executed on PostgreSQL 16. |
 | **Matching Engine** | **Completed & Tested** | Pure Python 50/25/25 scoring engine verified with unit test suite. |
 | **Health & Core API** | **Active** | `/api/v1/health/live` and `/ready` endpoints returning HTTP 200. |
-| **Web Frontend** | **Scaffolded (Static Mockups)** | Next.js 15 pages render static UI mockups to validate mobile layout & UX. |
+| **Web Frontend** | **Scaffolded (Static Mockups)** | Next.js 15 pages render initial UI mockups; align palette/components with the emerald/teal UI/UX v2.0 prototype. |
+| **UI/UX Prototype v2.0** | **Completed & Verified** | 30-screen interactive HTML prototype (`docs/`) covering Public, Brand, Creator, and Admin portals + 60 Desktop/Mobile screenshots (`docs/screenshots/`). |
 | **Docker Services** | **Operational** | PostgreSQL 16 and Redis 7 healthy in Docker Desktop. |
 
 ### Next Sprint Tasks
-1. **Module `auth`:** Implement `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, and session cookie rotation.
-2. **Module `campaigns` & `pitches`:** Implement campaign CRUD, single-pitch submission invariant, and Brand Accept/Decline state transitions.
-3. **Frontend Integration:** Wire TanStack Query v5 to consume live FastAPI endpoints, replacing static page mockups with PostgreSQL-backed data.
+1. **Schema Migration (`002`):** Add prototype-validated brief/deliverable/profile columns (`deadline`, `dos`, `donts`, `references`, `screening_question`, `city`, `proof_url`) and `disputes`/`failed_jobs` tables.
+2. **Module `auth`:** Implement `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, and session cookie rotation.
+3. **Module `campaigns` & `pitches`:** Implement campaign CRUD, single-pitch submission invariant, and Brand Accept/Decline state transitions.
+4. **Frontend Integration:** Port the 30-screen emerald/teal UI/UX v2.0 prototype design system into Next.js 15 (`apps/web`) and wire TanStack Query v5 to live FastAPI endpoints.
