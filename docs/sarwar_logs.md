@@ -41,6 +41,32 @@ This dev machine's Docker Desktop VM does not have `/run/media/sarwar/others/bra
 
 ---
 
+## 2026-12-04 — Phase A1 Execution: Migration `002_prototype_alignment`, Seed Data
+
+### Summary
+Executed [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) v3.0's **Phase A1** — the schema migration every other teammate's module work is blocked on.
+
+### Work Completed
+- **`uuid6.uuid7()` PKs** (`app/models/base.py`): `UUIDv7PKMixin` now defaults to a real time-ordered UUID instead of `uuid.uuid4`, and dropped its redundant `index=True` (a primary key already carries its own unique index).
+- **`brand_profiles`** (ADR 007): `brand_name`, `industry`, `website_url`, `budget_min/max_bdt`, `bio`, `past_campaigns`, `logo_url`, `is_verified`, membership/featured/aggregate columns, GIN trigram on `brand_name`.
+- **New tables:** `disputes`, `user_blocks` (unique pair + no-self-block check), `shortlists` (unique pair), `analytics_events` (fire-and-forget, off the hot request path) — unblocks Akash, Kalpona and Rawfun's module work.
+- **New columns:** `profiles` gained `city`, `engagement_rate`, `avatar_url`, and (finally) `created_at`/`updated_at` — PRD §3's "profile completion within 24h" KPI was unmeasurable without them. `campaigns` gained `deadline`, `content_format`, `objective`, `dos`, `donts`, `reference_links` (not `references` — a reserved SQL word), `screening_question`. `applications` gained `screening_answer`, `proof_url`, `deliverable_status` (4-value enum incl. `REVISION_REQUESTED`), `revision_notes`. `platform_settings` gained the remaining PRD §7.3 price fields.
+- **`001` drift fully repaired, not just the three items the plan named:** every enum column (`users.role/status`, `profiles.platform/membership_tier`, `campaigns.platform/campaign_type/status`, `applications.status`, `payments.kind/status`) now has a real `CHECK` constraint — **discovered empirically that Alembic never autogenerates CHECK constraints**, for new tables or existing ones, even with `Enum(create_constraint=True)` on the model; every constraint in `002` is an explicit `op.create_check_constraint(...)`, verified against `pg_constraint` directly (23 check constraints, zero duplicates). `idx_campaigns_search` gained the missing `featured_until DESC NULLS LAST` term. `idx_apps_creator` (model-only bug — the DB already had `DESC`) and `idx_payments_user_status` (a real DDL fix) both now sort `created_at DESC`. `audit_logs.updated_at` is gone — `AuditLog` no longer inherits `TimestampMixin`, so "append-only immutable" (M17 in [IMPLEMENTATION_PLAN_REVIEW.md](IMPLEMENTATION_PLAN_REVIEW.md)) is actually true. Half a dozen FK columns with bare `index=True` that duplicated an existing named composite index (`idx_campaigns_brand_id`, `idx_apps_campaign_status`/`idx_apps_creator`, `idx_payments_user_status`, `idx_messages_conversation`) were consolidated to the one named index each; genuinely new single-column indexes (`messages.sender_id/created_at`, `reviews.*_id`, `audit_logs.actor_id`) were kept.
+- **`pg_trgm` created inside the migration** (`CREATE EXTENSION IF NOT EXISTS pg_trgm`), not left to `docker/postgres/init-extensions.sql`, which never runs in CI service containers or on Neon. GIN trigram indexes added on `profiles(display_name, handle)`, `brand_profiles(brand_name)`, `campaigns(title)`.
+- **Match-score SQL expression** (`app/modules/matching/sql_expression.py`) with 11 parity fixtures (`tests/test_match_score_sql_parity.py`) proving it equals `engine.py` for every boundary case, executed against real Postgres. **Caught a real correctness bug in the plan's own illustrative SQL** before it shipped: `(:budget * 1.2)::int` *rounds* in Postgres (`123.6 → 124`) while `engine.py`'s `int(campaign_budget_bdt * 1.20)` *truncates* (`→ 123`) — using the rounding cast would have silently mis-ranked campaigns at specific budget values. Fixed with `FLOOR(budget * 1.2)::int`.
+- **Expand/contract policy written down** — in the migration's own docstring and, more durably, as a new subsection of [ARCHITECTURE.md](ARCHITECTURE.md) §3: add-don't-rename, `server_default` for same-step `NOT NULL` additions, the Alembic CHECK-constraint limitation above, extension-in-migration not init-script, one migration per author.
+- **`app/db/seed.py` (`make seed`):** idempotent — verified across three consecutive runs (identical row counts each time) both manually via `psql` and with an automated regression test (`tests/test_seed.py`). Singleton `platform_settings` (`charge_enabled=False`), 8 Dhaka/Chattogram brands across Beauty/Skincare/Fashion/Food, 12 creators across Beauty/Skincare/Fashion/Food/Tech, 8 campaigns, pitches with real match scores, accepted-pitch conversations, two reviewed collaborations, two sample payments.
+- **`app/db/create_admin.py` (`make create-admin`):** one-shot, idempotent, writes an `audit_logs` entry — `/auth/register` correctly refuses `ADMIN`, so without this no admin could ever exist.
+- The A0-era `xfail` on `write_audit_log` (blocked on this exact `AuditLog.updated_at` drift) now correctly flips to **XPASS** and was removed — a working regression check doing its job.
+
+### Exit gate — verified, not just claimed
+`alembic upgrade head` → `alembic downgrade -1` → `alembic upgrade head` → `alembic check` reports **zero diff**, confirmed against live Postgres 16. `ruff`/`mypy`/`bandit`/`pip-audit` all clean. `pytest` is 41 passed (up from A0's 26 — the match-score parity suite, seed idempotency tests, and the now-passing audit-log test). `make seed` run four times in a row with identical row counts each time.
+
+### Also fixed in passing
+`Makefile`'s `dev` target still referenced the pre-LocalStack `minio`/`minio-init` service names from the A0 MinIO→LocalStack swap — a leftover bug from that session, now pointing at `localstack`.
+
+---
+
 ## 2026-12-04 — Senior Engineering Review of the 12-Phase Implementation Plan
 
 ### Summary
