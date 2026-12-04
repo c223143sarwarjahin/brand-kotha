@@ -4,7 +4,6 @@ adapters against a contract that is known to work, not just typed."""
 
 import json
 
-import pytest
 from sqlalchemy import select
 
 from app.core.audit import write_audit_log
@@ -74,15 +73,6 @@ async def test_mock_sandbox_gateway_rejects_a_tampered_webhook():
     assert result.is_valid is False
 
 
-@pytest.mark.xfail(
-    reason=(
-        "Pre-existing 001/model drift: AuditLog inherits updated_at from "
-        "TimestampMixin but audit_logs has no such column. A1 "
-        "(002_prototype_alignment) drops updated_at from AuditLog so "
-        "'append-only immutable' is actually true — see IMPLEMENTATION_PLAN.md A1."
-    ),
-    strict=True,
-)
 async def test_write_audit_log_persists_a_row(db_session, admin_user):
     entry = await write_audit_log(
         db_session,
