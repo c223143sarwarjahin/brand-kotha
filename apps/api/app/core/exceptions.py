@@ -1,7 +1,12 @@
 import uuid
-from typing import Optional, Dict, Any
-from fastapi import Request, status
+from typing import Any
+
+import structlog
+from fastapi import HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+
+logger = structlog.get_logger(__name__)
 
 
 class ProblemDetailException(Exception):
@@ -11,7 +16,7 @@ class ProblemDetailException(Exception):
         title: str,
         detail: str,
         type_uri: str = "about:blank",
-        extra: Optional[Dict[str, Any]] = None,
+        extra: dict[str, Any] | None = None,
     ):
         self.status_code = status_code
         self.title = title
@@ -20,16 +25,75 @@ class ProblemDetailException(Exception):
         self.extra = extra or {}
 
 
-async def problem_exception_handler(request: Request, exc: ProblemDetailException) -> JSONResponse:
-    correlation_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
-    payload = {
-        "type": exc.type_uri,
-        "title": exc.title,
-        "status": exc.status_code,
-        "detail": exc.detail,
-        "instance": str(request.url.path),
-        "correlation_id": correlation_id,
-        **exc.extra,
-    }
-    return JSONResponse(status_code=exc.status_code, content=payload)
+def _correlation_id(request: Request) -> str:
+    return getattr(request.state, "correlation_id", None) or request.headers.get(
+        "X-Request-ID", str(uuid.uuid4())
+    )
 
+
+def _problem_response(
+    request: Request,
+    *,
+    status_code: int,
+    title: str,
+    detail: str,
+    type_uri: str = "about:blank",
+    extra: dict[str, Any] | None = None,
+) -> JSONResponse:
+    payload = {
+        "type": type_uri,
+        "title": title,
+        "status": status_code,
+        "detail": detail,
+        "instance": str(request.url.path),
+        "correlation_id": _correlation_id(request),
+        **(extra or {}),
+    }
+    return JSONResponse(status_code=status_code, content=payload)
+
+
+async def problem_exception_handler(request: Request, exc: ProblemDetailException) -> JSONResponse:
+    return _problem_response(
+        request,
+        status_code=exc.status_code,
+        title=exc.title,
+        detail=exc.detail,
+        type_uri=exc.type_uri,
+        extra=exc.extra,
+    )
+
+
+async def validation_exception_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    return _problem_response(
+        request,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        title="Validation Error",
+        detail="One or more fields failed validation.",
+        extra={"errors": exc.errors()},
+    )
+
+
+async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+    import http.client
+
+    title = http.client.responses.get(exc.status_code, "HTTP Error")
+    return _problem_response(
+        request,
+        status_code=exc.status_code,
+        title=title,
+        detail=str(exc.detail),
+    )
+
+
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.exception(
+        "unhandled_exception", correlation_id=_correlation_id(request), path=request.url.path
+    )
+    return _problem_response(
+        request,
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        title="Internal Server Error",
+        detail="An unexpected error occurred. Reference the correlation_id when reporting this.",
+    )
