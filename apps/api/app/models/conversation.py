@@ -34,11 +34,13 @@ class Conversation(Base, UUIDv7PKMixin):
 class Message(Base, UUIDv7PKMixin):
     __tablename__ = "messages"
 
+    # index=True dropped — named explicitly as "idx_messages_conversation"
+    # in __table_args__ below, matching 001_initial_schema, rather than
+    # minting a second, differently-named index for the same column.
     conversation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("conversations.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     sender_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
@@ -54,6 +56,7 @@ class Message(Base, UUIDv7PKMixin):
     conversation = relationship("Conversation", back_populates="messages")
 
     __table_args__ = (
+        Index("idx_messages_conversation", "conversation_id"),
         Index(
             "idx_messages_unread",
             "conversation_id",
