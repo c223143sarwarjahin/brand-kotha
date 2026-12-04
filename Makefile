@@ -1,4 +1,4 @@
-.PHONY: help dev dev-no-redis docker-up docker-down docker-logs api-dev web-dev db-migrate db-makemigrations test lint codegen clean setup
+.PHONY: help dev dev-no-redis docker-up docker-down docker-logs api-dev web-dev db-migrate db-makemigrations test lint security codegen clean setup
 
 # Python / venv helper
 PYTHON_BIN = $(shell if [ -f apps/api/.venv/bin/python3 ]; then echo "apps/api/.venv/bin/python3"; else echo "python3"; fi)
@@ -30,12 +30,14 @@ setup:
 
 # Start infra in Docker, run apps locally with hot-reloading
 dev:
-	@echo "Starting PostgreSQL 16 and Redis 7 in Docker..."
-	@docker compose -f docker/docker-compose.yml up -d postgres redis
+	@echo "Starting PostgreSQL 16, Redis 7, MinIO and Mailpit in Docker..."
+	@docker compose -f docker/docker-compose.yml up -d postgres redis minio minio-init mailpit
 	@echo "Services ready. Starting Next.js (FastAPI can be run via 'make api-dev')..."
 	@pnpm run dev
 
-# Run when Redis is not needed / not installed locally
+# Run when Redis is not needed / not installed locally — local-only: this
+# disables the Redis-backed kill-switch path and must never describe a
+# deployed environment.
 dev-no-redis:
 	@echo "Starting PostgreSQL 16 (WITHOUT Redis) in Docker..."
 	@docker compose -f docker/docker-compose.yml up -d postgres
@@ -68,15 +70,19 @@ db-makemigrations:
 # Quality Assurance
 test:
 	@echo "Running backend Pytest suite..."
-	@cd apps/api && PYTHONPATH=. $(PYTHON_BIN) -m unittest discover -s tests -p "test_*.py"
+	@cd apps/api && uv run pytest --cov=app --cov-report=term-missing
 	@echo "Running frontend typecheck..."
 	@pnpm run typecheck
 
 lint:
-	@echo "Running Python Ruff linter check..."
-	@cd apps/api && $(PYTHON_BIN) -m ruff check .
+	@echo "Running Python Ruff (check + format) and mypy..."
+	@cd apps/api && uv run ruff check . && uv run ruff format --check . && uv run mypy app
 	@echo "Running Frontend linter..."
 	@pnpm run lint
+
+security:
+	@echo "Running bandit and pip-audit..."
+	@cd apps/api && uv run bandit -q -r app && uv run pip-audit
 
 codegen:
 	@bash scripts/generate-client.sh
