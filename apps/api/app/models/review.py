@@ -1,11 +1,18 @@
 import uuid
+
 from sqlalchemy import (
-    Text, SmallInteger, Boolean, ForeignKey, Index, UniqueConstraint, CheckConstraint
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    SmallInteger,
+    Text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.core.database import Base
-from app.models.base import UUIDv7PKMixin, TimestampMixin
+from app.models.base import TimestampMixin, UUIDv7PKMixin
 
 
 class Review(Base, UUIDv7PKMixin, TimestampMixin):
@@ -15,19 +22,13 @@ class Review(Base, UUIDv7PKMixin, TimestampMixin):
         UUID(as_uuid=True),
         ForeignKey("applications.id", ondelete="CASCADE"),
         nullable=False,
-        index=True
+        index=True,
     )
     from_user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     to_user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     stars: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     comment: Mapped[str] = mapped_column(Text, nullable=False)
@@ -41,4 +42,3 @@ class Review(Base, UUIDv7PKMixin, TimestampMixin):
         CheckConstraint("stars >= 1 AND stars <= 5", name="check_stars_range"),
         CheckConstraint("from_user_id <> to_user_id", name="check_self_review_prevented"),
     )
-

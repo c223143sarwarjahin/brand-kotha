@@ -1,13 +1,22 @@
 import enum
 import uuid
-from typing import Optional, Any
+from typing import Any
+
 from sqlalchemy import (
-    String, Integer, SmallInteger, Text, Enum, ForeignKey, Index, UniqueConstraint
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import UUID, JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.core.database import Base
-from app.models.base import UUIDv7PKMixin, TimestampMixin
+from app.models.base import TimestampMixin, UUIDv7PKMixin
 
 
 class ApplicationStatus(str, enum.Enum):
@@ -24,24 +33,21 @@ class Application(Base, UUIDv7PKMixin, TimestampMixin):
         UUID(as_uuid=True),
         ForeignKey("campaigns.id", ondelete="CASCADE"),
         nullable=False,
-        index=True
+        index=True,
     )
     creator_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     proposed_rate_bdt: Mapped[int] = mapped_column(Integer, nullable=False)
     pitch_message: Mapped[str] = mapped_column(Text, nullable=False)
     match_score: Mapped[int] = mapped_column(SmallInteger, default=0, nullable=False)
-    match_breakdown: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
+    match_breakdown: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     status: Mapped[ApplicationStatus] = mapped_column(
         Enum(ApplicationStatus, native_enum=False),
         default=ApplicationStatus.PENDING,
-        nullable=False
+        nullable=False,
     )
-    deliverable_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    deliverable_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     revision_count: Mapped[int] = mapped_column(SmallInteger, default=0, nullable=False)
 
     # Relationships
@@ -54,4 +60,3 @@ class Application(Base, UUIDv7PKMixin, TimestampMixin):
         Index("idx_apps_campaign_status", "campaign_id", "status"),
         Index("idx_apps_creator", "creator_id", "created_at"),
     )
-
