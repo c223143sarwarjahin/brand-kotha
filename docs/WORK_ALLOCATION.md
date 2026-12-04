@@ -17,7 +17,7 @@ The mechanism that makes this safe is **dependency inversion**: Sarwar owns the 
 | :--- | :--- |
 | `EmailProvider` protocol + a Mailpit/console stub in A0 | Rawfun — real Resend and Brevo adapters, HTML templates, retries |
 | `PaymentGateway` protocol + `MockSandboxGateway` so webhook tests pass | Akash — SSLCommerz, aamarPay · Rawfun — bKash Tokenized |
-| `MediaStorage` protocol + a local-filesystem stub | Akash — S3-compatible adapter for MinIO and R2, presign, sanitization |
+| `MediaStorage` protocol + a local-filesystem stub | Akash — S3-compatible adapter for LocalStack (dev) and R2 (prod), presign, sanitization |
 | Audit-row writer, called from every admin mutation | Rawfun — the audit viewer, filtering and CSV export |
 
 Sarwar's code never waits on an implementation, and the implementations are real engineering rather than busywork. Each teammate item below also records **what the product does if that item has not landed yet** — always a graceful reduction, never a broken flow.
@@ -30,7 +30,7 @@ Sarwar's code never waits on an implementation, and the implementations are real
 
 | Phase | Scope |
 | :--- | :--- |
-| **A0** | Entire phase. `uv` + Python 3.12 pin + committed `uv.lock`; `setup.sh` interpreter assertion; the pytest harness (`conftest.py`, test-DB lifecycle, per-test rollback, `get_db` override, per-role `AsyncClient` fixtures, `fakeredis`); `make test` switched to pytest; GitHub Actions CI including `alembic check` and `gitleaks`; existing lint/type debt cleared and `[tool.mypy]` configured; the three missing RFC 7807 handlers; production config guard and CORS parser; `Settings.CHARGE_ENABLED` removed; `structlog` with redaction; real `/health/ready`; `libmagic1` + non-root `USER` + `HEALTHCHECK` in the API image; MinIO and Mailpit in compose; `generate-client.sh` fixed; PRD/TRD Next.js 14→15 correction. **Plus the four protocols above with their stubs**, so teammates can start against a stable contract. |
+| **A0** | Entire phase. `uv` + Python 3.12 pin + committed `uv.lock`; `setup.sh` interpreter assertion; the pytest harness (`conftest.py`, test-DB lifecycle, per-test rollback, `get_db` override, per-role `AsyncClient` fixtures, `fakeredis`); `make test` switched to pytest; GitHub Actions CI including `alembic check` and `gitleaks`; existing lint/type debt cleared and `[tool.mypy]` configured; the three missing RFC 7807 handlers; production config guard and CORS parser; `Settings.CHARGE_ENABLED` removed; `structlog` with redaction; real `/health/ready`; `libmagic1` + non-root `USER` + `HEALTHCHECK` in the API image; LocalStack S3 and Mailpit in compose; `generate-client.sh` fixed; PRD/TRD Next.js 14→15 correction. **Plus the four protocols above with their stubs**, so teammates can start against a stable contract. |
 | **A1** | Migration `002_prototype_alignment` in full — `uuid7` PKs, `brand_profiles`, creator-profile additions and timestamps, campaign brief columns, `applications` deliverable columns, `platform_settings` pricing, `disputes` / `user_blocks` / `shortlists` / `analytics_events`, `CREATE EXTENSION pg_trgm` inside the migration, the `001` enum and index drift repaired, `AuditLog.updated_at` dropped, the match-score SQL expression with its index and parity fixtures, GIN trigram indexes, and the written expand/contract policy. <br/>*One migration, one author — splitting a single Alembic revision across people is a merge-conflict factory. Teammates' tables are created here so their modules have schema to build on from day one.* |
 | **A2** | Entire phase. `pwdlib` at ADR 008 parameters with the cost factor stored alongside the hash; `pyjwt` with `jti`; the full `auth` module; `get_current_user` with Postgres-authoritative suspension; `require_role`, `require_verified_email`, `require_active_membership`; the Redis settings cache with admin invalidation; the custom sliding-window rate limiter including the per-creator daily pitch quota; `Idempotency-Key` semantics. |
 
@@ -70,7 +70,7 @@ Four complete backend modules plus two payment gateway adapters, each owned end 
 
 ### `media` — full module, from scratch
 
-The `MediaStorage` S3-compatible adapter for MinIO and R2 behind Sarwar's protocol; `POST /media/presign` with MIME allow-list and the 5 MB / 15 MB size ceilings; `POST /media/confirm` with `python-magic` magic-byte verification against the declared type and Pillow EXIF-GPS stripping; short-lived presigned GET URLs for dispute and payment evidence; the full test suite including a real GPS-bearing JPEG round-tripped through MinIO.
+The `MediaStorage` S3-compatible adapter for LocalStack (dev) and R2 (prod) behind Sarwar's protocol; `POST /media/presign` with MIME allow-list and the 5 MB / 15 MB size ceilings; `POST /media/confirm` with `python-magic` magic-byte verification against the declared type and Pillow EXIF-GPS stripping; short-lived presigned GET URLs for dispute and payment evidence; the full test suite including a real GPS-bearing JPEG round-tripped through LocalStack S3.
 
 *If not yet landed:* avatars, logos and portfolios use pasted external URLs — which the PRD already supports as `portfolio_url` — so profiles are complete, just not self-hosted.
 

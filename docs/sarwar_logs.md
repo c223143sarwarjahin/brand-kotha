@@ -8,6 +8,39 @@
 
 ---
 
+## 2026-12-04 — Phase A0 Execution: Toolchain, Test Harness, Hardening, Protocol Stubs
+
+### Summary
+Began executing [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) v3.0 starting with **Phase A0** (the hard gate for every other phase and teammate).
+
+### Work Completed
+- **Toolchain:** migrated `apps/api` from `requirements.txt` to `uv`, pinned `requires-python = ">=3.12,<3.13"`, installed an isolated Python 3.12.15 via `uv python install 3.12`, committed `uv.lock` (98 resolved packages), and rewrote `scripts/setup.sh` to assert the venv interpreter is 3.12 and fail loudly otherwise.
+- **Dependency swap:** dropped `passlib`/`python-jose`/`argon2-cffi`/`celery` for `pwdlib[argon2]` + `pyjwt[crypto]` (`app/core/security.py` rewritten, `jti` added to both token types); added `nh3`, `boto3`, `pillow`, `python-magic`, `structlog`, `prometheus-fastapi-instrumentator`, `sentry-sdk`, `aiosmtplib`; dev-only group gets `pytest-cov`, `fakeredis`, `mypy`, `bandit`, `pip-audit`.
+- **Test harness** (`tests/conftest.py`): session-scoped `alembic upgrade head` against a dedicated `brandkotha_test` database, per-test rollback via a SAVEPOINT-restarting nested transaction, `app.dependency_overrides[get_db]`, data factories for `User`/`Profile`/`Campaign`/`Application`, `fakeredis` fixture, and per-role authenticated `AsyncClient` fixtures (`creator_client`, `brand_client`, `second_brand_client`, `admin_client`). `tests/test_matching.py` converted off `unittest.TestCase`. `make test` now runs `uv run pytest --cov` instead of the red `unittest discover`.
+- **RFC 7807 completed:** added handlers for `RequestValidationError` (422), bare `HTTPException`, and unhandled `Exception` (500, logged with `correlation_id`) — previously only `ProblemDetailException` was mapped.
+- **Config hardening** (`app/core/config.py`): a `model_validator` refuses to boot when `ENVIRONMENT=production` with the default `JWT_SECRET_KEY` or `DEBUG=True`; `BACKEND_CORS_ORIGINS` now accepts a plain comma-separated env value instead of crashing on non-JSON input; `Settings.CHARGE_ENABLED`/`DEFAULT_COMMISSION_PCT`/`DEFAULT_LEAD_FEE_BDT` deleted (ADR 004 — `platform_settings` is the only source of truth); Argon2id cost factor (`ARGON2_MEMORY_COST/TIME_COST/PARALLELISM`) is now config, defaulting to the ADR 008 trial minimum.
+- **Observability:** `app/core/logging.py` configures `structlog` JSON logging with `X-Request-ID` correlation (bound via `contextvars`) and redaction of `authorization`/`cookie`/`password`/`gateway_secret`; `/health/ready` now does a real async `SELECT 1` + Redis `PING` and returns 503 when either is down; `/metrics` wired via `prometheus-fastapi-instrumentator`; optional `sentry-sdk` init behind `SENTRY_DSN`.
+- **Container hardening** (`Dockerfile.api`): rebuilt on `uv sync --frozen`, added `libmagic1` (required by `python-magic`, previously missing), a non-root `brandkotha` user, and a `HEALTHCHECK` against `/api/v1/health/live`.
+- **The four A0 protocols landed with stubs**, so Akash/Kalpona/Rawfun can build real adapters without waiting on Sarwar's later phases: `EmailProvider` (`app/modules/email/provider.py` — `ConsoleEmailProvider` + `MailpitEmailProvider`), `MediaStorage` (`app/modules/media/storage.py` — `LocalMediaStorage`), `PaymentGateway` (`app/modules/billing/gateways/` — `MockSandboxGateway`, HMAC-signed and deterministic), and the audit-row writer (`app/core/audit.py`, called inside the same transaction as the mutation it describes).
+- **Compose:** added Mailpit (SMTP catcher) and an S3-compatible dev store, wired `.env.example` and `docker-compose.yml` accordingly.
+
+### Correction to the v3.0 plan (recorded here, not a silent divergence)
+**MinIO is no longer freely available** as the dev-only S3-compatible store the plan named: `minio/minio` has been removed from Docker Hub, `quay.io/minio/minio` returns `401 Unauthorized` on an anonymous pull, and the `dl.min.io` binary endpoints return `410 Gone` — verified directly during this session, not assumed. Swapped in **LocalStack's S3 service** instead: it pulls anonymously, implements real SigV4 signing (so presigned-URL tests stay honest), and is a drop-in target for the boto3-based `MediaStorage` adapter, which only needs an S3-compatible `endpoint_url`. `docker/docker-compose.yml`, `docker/localstack/init-s3.sh`, `.env.example`, [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) §2/§4, and [WORK_ALLOCATION.md](WORK_ALLOCATION.md) updated to match.
+
+### Still open in A0
+CI workflow (`.github/workflows/ci.yml`), `generate-client.sh` cwd fix, remaining lint/type debt pass, and the Next.js 14→15 doc correction (PRD/TRD) — all now also landed, see below.
+
+### Known gap carried into A1 (caught by this session's own tests, not newly introduced)
+`tests/test_protocols.py::test_write_audit_log_persists_a_row` is `xfail` (strict): `AuditLog` inherits `updated_at` from `TimestampMixin`, but `001_initial_schema.py` never gave `audit_logs` that column — the exact `001` model/migration drift the plan already scoped A1 to repair ("Drop `updated_at` from `AuditLog` so 'append-only immutable' is true"). Net effect: `write_audit_log` cannot actually insert a row until A1 lands. Left as a scoped `xfail` rather than patched here, since A1 is one migration owned by one author per the plan; the test will start failing loudly (by design, `strict=True`) the moment A1's fix is correct, acting as its own regression check.
+
+### A0 exit gate — verified, not just claimed
+`ruff check` / `ruff format --check` / `mypy app` / `bandit -r app` / `pip-audit` all clean; `pytest --cov=app` is 26 passed, 1 xfailed (93% statement coverage on everything A0 touches — the 0%-covered lines are the teammate-owned adapter branches: real S3/SMTP/gateway code paths that don't exist yet). One item is deliberately still red: `alembic check` reports the full `001` enum/index/missing-column drift this log and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) A1 already named — confirmed empirically against a live Postgres 16, not newly introduced by anything in A0, and expected to go green only once A1's migration lands. CI (`.github/workflows/ci.yml`) runs it as a real, blocking step regardless — a known gap stays visible rather than being masked with `continue-on-error`.
+
+### Environment note (not a code defect)
+This dev machine's Docker Desktop VM does not have `/run/media/sarwar/others/brand-kotha` in its file-sharing allowlist, so every bind mount from this repo silently resolves to an empty directory inside the container instead of erroring — confirmed on both `postgres`'s `init-extensions.sql` mount (pre-existing) and the new `localstack` init-hook script. `localhost`-published ports (used by the test harness and `api-dev`/`web-dev`) are unaffected. Live-reload volumes under `make dev` / `make docker-up` need this fixed in Docker Desktop's Settings → Resources → File sharing before they'll work on this machine.
+
+---
+
 ## 2026-12-04 — Senior Engineering Review of the 12-Phase Implementation Plan
 
 ### Summary

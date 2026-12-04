@@ -3,7 +3,7 @@
 # BrandKotha — Creator & Brand Freelancing Marketplace
 ## Comprehensive Product Requirements Document (PRD) & Technical Requirements Document (TRD)
 
-> **Architectural Mandate:** Clean, production-hardened, mobile-first two-sided marketplace connecting content creators and brands across Bangladesh. Engineered with a high-concurrency Python 3.12 + FastAPI backend, PostgreSQL 16 relational storage, Redis 7 real-time WebSocket messaging, and a mobile-first Next.js 14 (TypeScript + Tailwind CSS) web frontend (with optional Capacitor Android packaging for future expansion).
+> **Architectural Mandate:** Clean, production-hardened, mobile-first two-sided marketplace connecting content creators and brands across Bangladesh. Engineered with a high-concurrency Python 3.12 + FastAPI backend, PostgreSQL 16 relational storage, Redis 7 real-time WebSocket messaging, and a mobile-first Next.js 15 (TypeScript + Tailwind CSS) web frontend (with optional Capacitor Android packaging for future expansion).
 
 ---
 
@@ -255,7 +255,7 @@ BrandKotha employs a **Clean Layered Modular Monolith Architecture** built on Fa
 ```mermaid
 flowchart TD
     subgraph ClientTier["Client Tier (Mobile-First Web)"]
-        NextJS["Next.js 14 Web App<br/>(TypeScript + Tailwind CSS<br/>Mobile-First 375px+)"]
+        NextJS["Next.js 15 Web App<br/>(TypeScript + Tailwind CSS<br/>Mobile-First 375px+)"]
         AndroidApp["Android App (Optional)<br/>(Capacitor Hybrid Wrapper<br/>Post-Web Extension)"]
     end
 
@@ -290,7 +290,7 @@ flowchart TD
     PaymentGateways -->|IPN Webhook| RealtimeBilling
 ```
 
-*Figure 2.1: BrandKotha Production System Architecture — Client Tier (Next.js 14 Mobile-First Web & Optional Capacitor Android Wrapper), Cloudflare/Nginx Edge, FastAPI Modular Monolith, and PostgreSQL 16 / Redis 7 / S3 Data Tier.*
+*Figure 2.1: BrandKotha Production System Architecture — Client Tier (Next.js 15 Mobile-First Web & Optional Capacitor Android Wrapper), Cloudflare/Nginx Edge, FastAPI Modular Monolith, and PostgreSQL 16 / Redis 7 / S3 Data Tier.*
 
 ### 2.1 Layer Responsibilities & Module Boundaries
 
@@ -307,10 +307,10 @@ flowchart TD
 | Layer | Selected Technology | Engineering Rationale & Industry Fitness |
 | :--- | :--- | :--- |
 | **Backend Framework** | Python 3.12 + FastAPI (v0.115+) on Uvicorn/Gunicorn ASGI | Mandatory core stack. Native async/await concurrency handles thousands of simultaneous WebSocket chat connections and I/O-bound database queries; Pydantic v2 compiled in Rust provides ultra-fast schema validation and automatic OpenAPI 3.1 docs. |
-| **Frontend Web** | Next.js 14 (App Router) + TypeScript 5 + Tailwind CSS | Mobile-first responsive architecture (guaranteed at 375px width). TanStack Query v5 manages API caching and optimistic UI updates; Zustand manages lightweight client auth and unread chat state. |
+| **Frontend Web** | Next.js 15 (App Router) + TypeScript 5 + Tailwind CSS | Mobile-first responsive architecture (guaranteed at 375px width). TanStack Query v5 manages API caching and optimistic UI updates; Zustand manages lightweight client auth and unread chat state. |
 | **Mobile App (Optional)** | Capacitor 6 (Android Studio) *(Optional Extension)* | Not mandatory for MVP. Because the Next.js frontend is engineered mobile-first (375px+), it can optionally be wrapped into a Google Play `.aab` bundle in a future phase without rewriting code. |
 | **Primary Database** | PostgreSQL 16 + SQLAlchemy 2.0 (`asyncpg`) + Alembic | ACID transactional integrity for pitches, reviews, and payment ledgers; native GIN indexing and `pg_trgm` support sub-50ms filtered creator and campaign search without external search cluster overhead in MVP. |
-| **Cache, Pub/Sub & Queue** | Redis 7 + Celery 5 + Celery Beat | Sub-millisecond WebSocket chat Pub/Sub across Uvicorn workers, sliding-window rate limiting, JWT refresh token revocation lists, and reliable background job execution. |
+| **Cache, Pub/Sub & Queue** | Redis 7 (**Celery deferred to R1.1 — ADR 009**) | Sub-millisecond WebSocket chat Pub/Sub across Uvicorn workers, sliding-window rate limiting, and JWT refresh token revocation lists. *Amendment:* Render's free tier has no background workers at all, and nothing in a `charge_enabled=False` trial needs a broker, so R1.0 runs email via FastAPI `BackgroundTasks`, EXIF stripping synchronously, and nightly expiry via a free external cron hitting an authenticated admin endpoint. Celery returns at Stage 4. |
 | **Object Storage** | Cloudflare R2 / AWS S3 (S3-Compatible API) | Zero-egress-fee storage (R2) for creator avatars, brand logos, and proof-of-publication screenshots uploaded via time-bound presigned PUT URLs. |
 | **Payments (BD)** | SSLCommerz / bKash Tokenized Checkout / aamarPay | Native Bangladeshi payment rails supporting bKash, Nagad, Rocket, and local Visa/Mastercard with server-to-server IPN webhook verification. |
 | **Code Quality & Tooling** | Poetry / uv, Ruff, Mypy (strict), Pytest, Docker | Enforces 100% static type annotations across Python modules, deterministic dependency lockfiles, and reproducible multi-stage container builds. |
@@ -319,10 +319,10 @@ flowchart TD
 
 ## 4. Authentication and Authorization Architecture
 
-* **Password Hashing & Credential Security:** Passwords are hashed using **Argon2id** (`passlib[argon2]` / `argon2-cffi` with memory cost 64 MiB, iterations 3, parallelism 4). Plaintext passwords are never logged or persisted.
+* **Password Hashing & Credential Security:** Passwords are hashed using **Argon2id**. *Amendment (ADR 008):* implemented with `pwdlib[argon2]`, not `passlib`/`argon2-cffi` — `passlib` is unmaintained and broken by Python 3.13's `crypt` module removal. Cost parameters are environment-scoped config rather than this section's fixed 64 MiB/t=3/p=4: the trial default is the OWASP minimum (19 MiB/t=2/p=1), sized for Render free's 0.1 CPU / 512 MB; this section's 64 MiB/t=3/p=4 applies only on hardware that can carry it. The cost factor is stored alongside the hash, so raising it later rehashes existing passwords transparently on next login. Plaintext passwords are never logged or persisted.
 * **Dual-Token JWT Session Lifecycle:**
   * **Access Token:** Signed with HS256 (or RS256 asymmetric key pair), 15-minute expiry, containing claims `{sub: user_uuid, role: CREATOR|BRAND|ADMIN, jti: token_uuid, iat, exp}`.
-  * **Refresh Token:** Cryptographically random 256-bit token (`jti` indexed in Redis with 7-day TTL) delivered in an `HttpOnly; Secure; SameSite=Lax` cookie. Token rotation invalidates the previous refresh token on every `/api/v1/auth/refresh` call and detects token reuse attacks.
+  * **Refresh Token:** *Amendment:* implemented as a signed JWT with its own `jti` claim (via `pyjwt`), not the cryptographically random opaque 256-bit token specified here — a deliberate, legitimate choice (consistent `jti`-based revocation handling across both token types), recorded here rather than left as a silent divergence. `jti` is indexed in Redis with a 7-day TTL and delivered in an `HttpOnly; Secure; SameSite=Lax` cookie. Token rotation invalidates the previous refresh token on every `/api/v1/auth/refresh` call and detects token reuse attacks.
 * **Declarative FastAPI RBAC & Resource-Level Ownership Guards:** Since we replace Supabase RLS with FastAPI + PostgreSQL, authorization is enforced at two levels inside FastAPI dependency injection:
   1. **Role Guard (`Depends(require_role(UserRole.BRAND))`):** Rejects unauthorized roles with HTTP 403 Forbidden before entering route handlers.
   2. **Resource Ownership Guard:** Repository queries explicitly bind the authenticated `current_user.id`—for example:
@@ -493,9 +493,9 @@ BrandKotha enforces defense-in-depth security controls mapped against the OWASP 
 | :--- | :--- |
 | **BOLA / IDOR (Broken Object Level Authorization)** | UUIDv7 identifiers + mandatory ownership predicates (`brand_id = :uid`, `user_one_id = :uid OR user_two_id = :uid`) in every SQLAlchemy repository query. Verified by automated cross-tenant Pytest suite. |
 | **Broken Function Level Authorization (BFLA)** | Explicit FastAPI dependency guards (`require_role(UserRole.ADMIN)`) on all `/api/v1/admin/*` routes and campaign mutation endpoints. |
-| **SQL Injection & XSS** | 100% parameterized SQLAlchemy 2.0 ORM/Core queries (zero raw f-string SQL); Pydantic v2 input sanitization (bleach / HTML escaping on chat messages, bios, and reviews) + strict Content-Security-Policy (CSP) headers. |
+| **SQL Injection & XSS** | 100% parameterized SQLAlchemy 2.0 ORM/Core queries (zero raw f-string SQL); Pydantic v2 input sanitization (**`nh3`** / HTML escaping on chat messages, bios, and reviews) + strict Content-Security-Policy (CSP) headers. *Amendment:* `nh3` (Rust/ammonia bindings), not `bleach` as originally specified here — `bleach` is archived/unmaintained. |
 | **Payment Tampering & Replay Attacks** | Server-side price lookup from `platform_settings`; gateway HMAC webhook validation; unique database constraints on `(gateway_provider, gateway_trx_id)` and `idempotency_key`. |
-| **Brute-Force & Scraping Abuse** | Redis sliding-window rate limiter (`slowapi` / custom ASGI middleware): 5 req/min on registration, 10 req/min on login, 30 pitches/day per creator, and 60 req/min on search endpoints. |
+| **Brute-Force & Scraping Abuse** | **Custom Redis sliding-window limiter**, not `slowapi` as originally specified here: 5 req/min on registration, 10 req/min on login, 30 pitches/day per creator, and 60 req/min on search endpoints. *Amendment:* `slowapi` cannot rate-limit WebSocket connections, forces `request` into every dependency signature, and cannot express a per-creator daily quota — none of which the product needs to compromise on. |
 | **Sensitive Data Exposure** | Structured JSON logs automatically redact Authorization headers, cookies, password, and `gateway_secret` fields. Database encrypted at rest; TLS 1.3 enforced in transit. |
 
 ---

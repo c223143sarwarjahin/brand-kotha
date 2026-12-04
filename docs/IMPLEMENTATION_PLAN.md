@@ -51,7 +51,7 @@ Everything below is OSS or a free tier with no card-required surprise, except wh
 
 ### Local services (Docker)
 
-PostgreSQL 16 · Redis 7 · **MinIO** (S3-compatible, dev only) · **Mailpit** (SMTP catcher). No Celery services — see ADR 009.
+PostgreSQL 16 · Redis 7 · **LocalStack S3** (S3-compatible, dev only — swapped in for MinIO; see A0 note below) · **Mailpit** (SMTP catcher). No Celery services — see ADR 009.
 
 ---
 
@@ -116,7 +116,7 @@ Two tracks run in parallel after A1. The **backend is the critical path**; the f
 9. **`structlog`** JSON logging with `X-Request-ID` correlation and redaction of `authorization`, `cookie`, `password`, `gateway_secret`.
 10. **Real `/health/ready`:** async `SELECT 1` + Redis `PING`, HTTP 503 with RFC 7807 when degraded.
 11. **Container hardening:** add `libmagic1` to the runtime stage (`python-magic` fails without it), a non-root `USER`, and a `HEALTHCHECK`.
-12. **Compose:** add MinIO (auto-create `brandkotha-media`) and Mailpit. No Celery services.
+12. **Compose:** add LocalStack S3 (auto-create `brandkotha-media` via its init-hook) and Mailpit. No Celery services. **Amendment (A0, executed):** MinIO was the originally planned S3-compatible dev store, but its container images are no longer on Docker Hub, `quay.io/minio/minio` now requires an authenticated pull, and the `dl.min.io` binary endpoints return `410 Gone` — its free distribution has been withdrawn. LocalStack's S3 service is the replacement: free, anonymously pullable, genuinely SigV4-compatible, and a drop-in for the boto3-based `MediaStorage` adapter, which only needs an S3-compatible `endpoint_url`. Pinned to `localstack/localstack:4.0` specifically — its own `latest`/`stable` tags resolve to a build that refuses to start without a paid `LOCALSTACK_AUTH_TOKEN`; `4.0` is confirmed `"edition": "community"`.
 13. **Fix `scripts/generate-client.sh`** — it runs `python3 -c "from app.main import app"` from the repo root where `app` isn't importable, then hides the failure with `|| true`. Correct the cwd, remove `|| true`, emit `schema.d.ts` + a typed `openapi-fetch` client.
 14. **Docs:** correct Next.js 14 → 15 across PRD/TRD; record `nh3`-over-`bleach` and the JWT-refresh-token deviation from TRD §4 as amendments rather than silent divergence.
 
@@ -161,10 +161,10 @@ Two tracks run in parallel after A1. The **backend is the critical path**; the f
 ### A3 · Profiles, discovery, shortlists, media — **M**
 
 1. `GET/PUT /profiles/me` (role-dispatched across `profiles` / `brand_profiles`, returns completeness %), `GET /creators` (filters `niche`, `platform`, `city`, `min_followers`, `max_followers`, `max_rate`, `verified_only`, `q` trigram; sorts featured-first then rating/followers/rate; cursor pagination), `GET /creators/{handle_or_id}`, `GET/POST/DELETE /shortlists`.
-2. `POST /media/presign` (jpeg/png/webp/pdf; 5 MB avatars, 15 MB portfolio/proof; MinIO locally, R2 in deploy) and `POST /media/confirm` → **synchronous** magic-byte check + EXIF GPS strip (ADR 009; files are small enough that a worker buys nothing).
+2. `POST /media/presign` (jpeg/png/webp/pdf; 5 MB avatars, 15 MB portfolio/proof; LocalStack locally, R2 in deploy) and `POST /media/confirm` → **synchronous** magic-byte check + EXIF GPS strip (ADR 009; files are small enough that a worker buys nothing).
 3. `analytics_events` for `user.registered`, `profile.completed`, `search.executed` — written **fire-and-forget off the request path**, since `search.executed` would otherwise put a synchronous insert on the hottest read endpoint against a p95 < 150 ms budget.
 
-**Exit gate:** tests cover `extra="forbid"` rejection, every filter and sort combination, featured pinning, shortlist cross-tenant isolation, and a real EXIF-GPS-bearing JPEG round-tripped through MinIO with its GPS tags gone.
+**Exit gate:** tests cover `extra="forbid"` rejection, every filter and sort combination, featured pinning, shortlist cross-tenant isolation, and a real EXIF-GPS-bearing JPEG round-tripped through LocalStack S3 with its GPS tags gone.
 
 ---
 

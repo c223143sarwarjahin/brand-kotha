@@ -17,7 +17,7 @@ brand-kotha/
 │   └── web/                 # Next.js 15 (App Router, Tailwind CSS, TypeScript)
 ├── packages/
 │   └── api-client/          # Auto-generated typed TypeScript SDK (@brandkotha/api-client)
-├── docker/                  # Local PostgreSQL 16 & Redis 7 container configs
+├── docker/                  # Local PostgreSQL 16, Redis 7, LocalStack S3 & Mailpit container configs
 ├── docs/                    # PRD, TRD v2.0, UI/UX Prototype, Screenshots & Logs
 │   ├── BrandKotha_PRD_and_TRD_v2.md
 │   ├── BrandKotha_PRD_and_TRD_v2.pdf
@@ -37,7 +37,7 @@ brand-kotha/
 ### ADR 001: Modular Monolith vs. Microservices
 * **Decision:** Implement a Clean Layered Modular Monolith with FastAPI.
 * **Context:** Over-distributing into microservices adds distributed transaction complexity, network serialization latency, and deployment friction that harms fast MVP iteration in Bangladesh.
-* **Consequence:** Clean domain boundaries (`auth`, `profiles`, `campaigns`, `pitches`, `chat`, `reviews`, `billing`, `admin`) exist as in-memory Python packages with zero network overhead. Background work is offloaded asynchronously to Celery workers via Redis.
+* **Consequence:** Clean domain boundaries (`auth`, `profiles`, `campaigns`, `pitches`, `chat`, `reviews`, `billing`, `admin`) exist as in-memory Python packages with zero network overhead. **Amendment (ADR 009):** background work runs via FastAPI `BackgroundTasks` and a cron-driven admin endpoint, not Celery — Render's free tier has no background workers at all, and nothing in a `charge_enabled=False` trial needs a broker. Celery returns with monetization.
 
 ### ADR 002: Single Source of Truth for API Contracts
 * **Decision:** FastAPI Pydantic v2 models define all API requests, responses, and error shapes.
@@ -138,7 +138,7 @@ Primary keys utilize time-ordered **UUIDv7** for indexing locality and zero ID-g
 ### Next Sprint Tasks (Full 12-Phase Roadmap: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md))
 
 > ✅ **Plan v3.0 is current.** The roadmap was rewritten after the senior review in [IMPLEMENTATION_PLAN_REVIEW.md](IMPLEMENTATION_PLAN_REVIEW.md) (6 blockers / 12 high / 18 medium). All four blocking decisions are now recorded as ADR 005–009 above. The serial 12-phase sequence has been replaced by parallel backend (A0–A8) and frontend (B0–B4) tracks plus a staging phase, and Celery/Web Push are explicitly deferred to R1.1. The summary below is superseded by [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) §4.
-1. **Phase 0–1 (Tooling & Schema Migration `002`):** Upgrade `/health/ready`, switch to true UUIDv7 (`uuid6`), add MinIO/Mailpit to Docker, and apply `002_prototype_alignment` (`deadline`, `dos`, `donts`, `references`, `screening_question`, `city`, `proof_url`, `disputes`, `failed_jobs`, `user_blocks`, `shortlists`, `notifications`, `analytics_events`).
+1. **Phase 0–1 (Tooling & Schema Migration `002`):** Upgrade `/health/ready`, switch to true UUIDv7 (`uuid6`), add LocalStack S3/Mailpit to Docker, and apply `002_prototype_alignment` (`deadline`, `dos`, `donts`, `references`, `screening_question`, `city`, `proof_url`, `disputes`, `failed_jobs`, `user_blocks`, `shortlists`, `notifications`, `analytics_events`).
 2. **Phase 2–5 (Core Marketplace APIs):** Implement `auth` (Argon2id + rotating Redis-backed refresh tokens + paywall guard), `profiles` + `media` (EXIF-stripped presigned uploads), `campaigns` + `pitches` (`SELECT ... FOR UPDATE`), `collaborations`, `reviews`, and `moderation`.
 3. **Phase 6–8 (Realtime, Billing & Admin):** Implement `/api/v1/ws/chat` (Redis Pub/Sub), Celery workers/Beat, feature-flagged BD billing adapters (`SSLCommerz`, `bKash`, `aamarPay`, `MockSandbox`), Admin endpoints, and `make codegen`.
 4. **Phase 9–12 (UI/UX v2.0 Port & Go-Live):** Port all 30 emerald/teal screens into Next.js 15 (`apps/web`) with TanStack Query v5, verify 375px/1440px parity against `docs/screenshots/`, wire GitHub Actions CI/CD, and complete security/ops sign-off.
