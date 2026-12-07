@@ -7,18 +7,30 @@ from app.core.config import Settings
 
 
 def test_refuses_default_jwt_secret_in_production():
+    # _env_file=None: this is testing the validator in isolation, not
+    # whatever real secret a local `.env` happens to carry — without it,
+    # a developer's own non-default (but still placeholder) JWT_SECRET_KEY
+    # on disk silently defeats the guard this test exists to check.
     with pytest.raises(ValueError, match="default JWT_SECRET_KEY"):
-        Settings(ENVIRONMENT="production", DEBUG=False)
+        Settings(_env_file=None, ENVIRONMENT="production", DEBUG=False)
 
 
 def test_refuses_debug_true_in_production():
     with pytest.raises(ValueError, match="DEBUG=True"):
-        Settings(ENVIRONMENT="production", JWT_SECRET_KEY="a-real-production-secret", DEBUG=True)
+        Settings(
+            _env_file=None,
+            ENVIRONMENT="production",
+            JWT_SECRET_KEY="a-real-production-secret",
+            DEBUG=True,
+        )
 
 
 def test_production_boots_with_a_real_secret_and_debug_off():
     settings = Settings(
-        ENVIRONMENT="production", JWT_SECRET_KEY="a-real-production-secret", DEBUG=False
+        _env_file=None,
+        ENVIRONMENT="production",
+        JWT_SECRET_KEY="a-real-production-secret",
+        DEBUG=False,
     )
     assert settings.ENVIRONMENT == "production"
 

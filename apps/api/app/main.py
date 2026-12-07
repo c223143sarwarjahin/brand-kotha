@@ -18,6 +18,7 @@ from app.core.exceptions import (
     unhandled_exception_handler,
     validation_exception_handler,
 )
+from app.core.idempotency import IdempotentReplay, idempotent_replay_handler
 from app.core.logging import configure_logging
 
 configure_logging(settings.LOG_LEVEL)
@@ -50,6 +51,7 @@ app = FastAPI(
 app.add_exception_handler(ProblemDetailException, problem_exception_handler)  # type: ignore[arg-type]
 app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
 app.add_exception_handler(HTTPException, http_exception_handler)  # type: ignore[arg-type]
+app.add_exception_handler(IdempotentReplay, idempotent_replay_handler)  # type: ignore[arg-type]
 app.add_exception_handler(Exception, unhandled_exception_handler)
 
 # CORS Middleware

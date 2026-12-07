@@ -3,6 +3,7 @@ from typing import Any
 
 import structlog
 from fastapi import HTTPException, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -66,12 +67,16 @@ async def problem_exception_handler(request: Request, exc: ProblemDetailExceptio
 async def validation_exception_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
+    # A `@field_validator` that raises a bare `ValueError` (e.g. password
+    # complexity, role-not-admin) ends up with that exception instance
+    # inside `ctx` — pydantic doesn't serialize it, so this has to go
+    # through `jsonable_encoder` rather than straight into `JSONResponse`.
     return _problem_response(
         request,
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         title="Validation Error",
         detail="One or more fields failed validation.",
-        extra={"errors": exc.errors()},
+        extra={"errors": jsonable_encoder(exc.errors())},
     )
 
 

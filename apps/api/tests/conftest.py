@@ -25,6 +25,10 @@ os.environ.setdefault(
     "postgresql://brandkotha_user:brandkotha_secret_password@localhost:5432/brandkotha_test",
 )
 os.environ.setdefault("ENVIRONMENT", "test")
+# Otherwise a local `.env` with EMAIL_PROVIDER=mailpit leaks into the test
+# process and every test that triggers a background email send quietly
+# fires real SMTP traffic at the dev Mailpit inbox.
+os.environ.setdefault("EMAIL_PROVIDER", "console")
 
 import fakeredis.aioredis
 import pytest
@@ -34,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.database import get_db
+from app.core.redis import get_redis
 from app.core.security import create_access_token, get_password_hash
 from app.main import app
 from app.models.application import Application, ApplicationStatus
@@ -83,24 +88,37 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 
 
 @pytest_asyncio.fixture
-async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
-    """Unauthenticated ASGI client wired to the per-test transaction."""
+async def fake_redis() -> AsyncGenerator[fakeredis.aioredis.FakeRedis, None]:
+    # decode_responses=True to match the real pool (app/core/redis.py) —
+    # without it every value round-trips as bytes, which silently breaks
+    # any `str == str` comparison against what a route decoded (e.g. the
+    # refresh-token rotation check), making every call look like reuse.
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    yield redis_client
+    await redis_client.aclose()
+
+
+@pytest_asyncio.fixture
+async def client(
+    db_session: AsyncSession, fake_redis: fakeredis.aioredis.FakeRedis
+) -> AsyncGenerator[AsyncClient, None]:
+    """Unauthenticated ASGI client wired to the per-test transaction and a
+    fake Redis — every route that depends on `get_redis` (rate limiting,
+    idempotency, token rotation, the settings cache) works under test
+    without a real Redis server."""
 
     async def _get_db_override() -> AsyncGenerator[AsyncSession, None]:
         yield db_session
 
+    async def _get_redis_override() -> AsyncGenerator[fakeredis.aioredis.FakeRedis, None]:
+        yield fake_redis
+
     app.dependency_overrides[get_db] = _get_db_override
+    app.dependency_overrides[get_redis] = _get_redis_override
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as async_client:
         yield async_client
     app.dependency_overrides.clear()
-
-
-@pytest_asyncio.fixture
-async def fake_redis() -> AsyncGenerator[fakeredis.aioredis.FakeRedis, None]:
-    redis_client = fakeredis.aioredis.FakeRedis()
-    yield redis_client
-    await redis_client.aclose()
 
 
 # ---------------------------------------------------------------------------
@@ -224,11 +242,17 @@ def application_factory(
 # ---------------------------------------------------------------------------
 
 
-async def _authed_client(db_session: AsyncSession, user: User) -> AsyncGenerator[AsyncClient, None]:
+async def _authed_client(
+    db_session: AsyncSession, fake_redis: fakeredis.aioredis.FakeRedis, user: User
+) -> AsyncGenerator[AsyncClient, None]:
     async def _get_db_override() -> AsyncGenerator[AsyncSession, None]:
         yield db_session
 
+    async def _get_redis_override() -> AsyncGenerator[fakeredis.aioredis.FakeRedis, None]:
+        yield fake_redis
+
     app.dependency_overrides[get_db] = _get_db_override
+    app.dependency_overrides[get_redis] = _get_redis_override
     token = create_access_token(subject=user.id, role=user.role.value)
     transport = ASGITransport(app=app)
     async with AsyncClient(
@@ -247,9 +271,9 @@ async def creator_user(user_factory: Callable[..., Awaitable[User]]) -> User:
 
 @pytest_asyncio.fixture
 async def creator_client(
-    db_session: AsyncSession, creator_user: User
+    db_session: AsyncSession, fake_redis: fakeredis.aioredis.FakeRedis, creator_user: User
 ) -> AsyncGenerator[AsyncClient, None]:
-    async for c in _authed_client(db_session, creator_user):
+    async for c in _authed_client(db_session, fake_redis, creator_user):
         yield c
 
 
@@ -260,9 +284,9 @@ async def brand_user(user_factory: Callable[..., Awaitable[User]]) -> User:
 
 @pytest_asyncio.fixture
 async def brand_client(
-    db_session: AsyncSession, brand_user: User
+    db_session: AsyncSession, fake_redis: fakeredis.aioredis.FakeRedis, brand_user: User
 ) -> AsyncGenerator[AsyncClient, None]:
-    async for c in _authed_client(db_session, brand_user):
+    async for c in _authed_client(db_session, fake_redis, brand_user):
         yield c
 
 
@@ -273,9 +297,9 @@ async def second_brand_user(user_factory: Callable[..., Awaitable[User]]) -> Use
 
 @pytest_asyncio.fixture
 async def second_brand_client(
-    db_session: AsyncSession, second_brand_user: User
+    db_session: AsyncSession, fake_redis: fakeredis.aioredis.FakeRedis, second_brand_user: User
 ) -> AsyncGenerator[AsyncClient, None]:
-    async for c in _authed_client(db_session, second_brand_user):
+    async for c in _authed_client(db_session, fake_redis, second_brand_user):
         yield c
 
 
@@ -286,7 +310,7 @@ async def admin_user(user_factory: Callable[..., Awaitable[User]]) -> User:
 
 @pytest_asyncio.fixture
 async def admin_client(
-    db_session: AsyncSession, admin_user: User
+    db_session: AsyncSession, fake_redis: fakeredis.aioredis.FakeRedis, admin_user: User
 ) -> AsyncGenerator[AsyncClient, None]:
-    async for c in _authed_client(db_session, admin_user):
+    async for c in _authed_client(db_session, fake_redis, admin_user):
         yield c

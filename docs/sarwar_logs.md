@@ -8,6 +8,28 @@
 
 ---
 
+## 2026-12-07 — Phase A2 Execution: Complete Auth Module
+
+### Summary
+A2 was left scaffolded (token rotation, dependency guards, Redis/rate-limit/idempotency/settings-cache plumbing) with no actual `/auth/*` HTTP surface. Completed the phase: a full auth module and its wiring into the one app-wide router, so this is now the first domain module with real, callable endpoints.
+
+### Work Completed
+- **`app/modules/auth/service.py`** (new): pure, HTTP-framework-free business logic — `register_user` (role-dispatched: creates a placeholder `Profile` for `CREATOR`, a placeholder `BrandProfile` for `BRAND`, both completed later by the onboarding wizard in B1), `authenticate_user` (verifies and transparently rehashes per ADR 008 on a cost-factor change), single-purpose email-verification and password-reset token helpers, and `verify_email`/`reset_password`.
+- **`app/modules/auth/router.py`** (new): `POST /auth/register|login|refresh|logout|verify-email|forgot-password|reset-password` and `GET /auth/me`. The refresh token travels only as an httpOnly, `SameSite=Lax` cookie (never in a JSON body) — rotated via the existing `tokens.py` family logic, with the whole family burned on reuse detection. `forgot-password` returns an identical response whether or not the account exists (no user-enumeration). `reset-password` calls `revoke_all_user_sessions` — a credible compromise/recovery signal forces every device back through `/auth/login`. `register` and `login` are rate-limited (5/min, 10/min by IP) and `register` additionally honours `Idempotency-Key`. Wired into `app/api/v1/router.py` — the first non-health router registered.
+- **Wired the `IdempotentReplay` exception handler into `app/main.py`**: it existed in `app/core/idempotency.py` since A2 scaffolding but was never actually registered, so no endpoint using `get_idempotency_context` could have worked until now.
+- **Two pre-existing bugs caught and fixed by this module's own tests, not introduced by it:**
+  - `app/core/exceptions.py`'s `validation_exception_handler` passed `exc.errors()` straight into `JSONResponse`, which 500s (`TypeError: Object of type ValueError is not JSON serializable`) the instant any `@field_validator` raises a bare `ValueError` — exactly what `RegisterRequest`'s password-complexity and role-not-admin validators do. Fixed with `jsonable_encoder(exc.errors())`.
+  - `tests/conftest.py`'s `fake_redis` fixture constructed `fakeredis.aioredis.FakeRedis()` without `decode_responses=True`, unlike the real pool in `app/core/redis.py` — every value round-tripped as `bytes`, so a `str == str` comparison anywhere (the refresh-rotation family check) silently always failed and looked like token reuse. No test had exercised a Redis round-trip through the `client` fixture before this phase, since `get_redis` was never overridden in it at all until now.
+- **`tests/conftest.py`**: `client`/`creator_client`/`brand_client`/`second_brand_client`/`admin_client` now also override `get_redis` with the fixed `fake_redis`, and the harness pins `EMAIL_PROVIDER=console` for the test process the same way it already pins `DATABASE_URL`/`ENVIRONMENT` — a local `.env` with `EMAIL_PROVIDER=mailpit` was otherwise leaking into test runs and firing real SMTP traffic at the dev Mailpit inbox on every background-task email send.
+- **`tests/test_config.py`**: the three production-guard tests now construct `Settings(_env_file=None, ...)` — they were silently passing only because no local `.env` happened to set a non-default `JWT_SECRET_KEY` at the time they were written; a placeholder secret in today's `.env` (`change_me_to_a_super_secret_cryptographic_key_in_production`) defeated the guard's equality check and broke `test_refuses_default_jwt_secret_in_production` under the now-current environment.
+- **`tests/test_auth.py`** (new, 21 tests): register (creator placeholder profile, brand placeholder profile, duplicate-email 409, admin self-assign 422, refresh cookie set, rate limit, idempotency replay, placeholder-handle shape), login (wrong password, success, suspended account), `/auth/me` (401 unauthenticated, 200 authenticated), refresh (rotates, reuse burns the whole family, no-cookie 401), logout (clears cookie, subsequent refresh 401), verify-email (flips `email_verified_at`, rejects garbage tokens), forgot/reset-password (generic response regardless of account existence, reset revokes all sessions and the old password stops working).
+- Added `email-validator` (`pydantic[email]`'s `EmailStr` dependency, missing from `pyproject.toml` since A0 — `RegisterRequest`/`LoginRequest` couldn't even be imported without it) via `uv add`.
+
+### Exit gate — verified, not just claimed
+`ruff check` / `ruff format --check` / `mypy app` / `bandit -r app` / `pip-audit` all clean. `pytest` is 62 passed (up from A1's 41 — the new `test_auth.py` suite plus the two pre-existing fixes above). Manually smoke-tested `POST /auth/register` against the live `api-dev` server and the real dev Postgres/Redis (not just the test DB) — 201, a working `access_token`, an httpOnly `refresh_token` cookie, and a verification email landed in Mailpit.
+
+---
+
 ## 2026-12-04 — Phase A0 Execution: Toolchain, Test Harness, Hardening, Protocol Stubs
 
 ### Summary

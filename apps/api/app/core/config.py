@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS: int = 24
+    PASSWORD_RESET_TOKEN_EXPIRE_HOURS: int = 1
+    FRONTEND_URL: str = "http://localhost:3000"
 
     # ADR 008 — Argon2id parameters. Trial default is the OWASP minimum
     # (19 MiB / t=2 / p=1), sized for Render free's 0.1 CPU / 512 MB.
