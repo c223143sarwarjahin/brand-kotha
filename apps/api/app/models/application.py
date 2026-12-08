@@ -1,8 +1,10 @@
 import enum
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    DateTime,
     Enum,
     ForeignKey,
     Index,
@@ -70,6 +72,12 @@ class Application(Base, UUIDv7PKMixin, TimestampMixin):
         nullable=False,
     )
     revision_notes: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+
+    # A5 addition — set once, the moment a pitch is accepted (A4). Needed
+    # because `updated_at` (TimestampMixin) moves on every later touch
+    # (deliverable submission included), so it can't anchor ADR 005's
+    # "7 days since acceptance" review-eligibility fallback by itself.
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Relationships
     campaign = relationship("Campaign", back_populates="applications")

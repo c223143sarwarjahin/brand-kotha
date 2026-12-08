@@ -56,6 +56,10 @@ class Payment(Base, UUIDv7PKMixin, TimestampMixin):
     # UniqueConstraint below, matching 001_initial_schema's
     # "uq_payment_idempotency_key" rather than minting a second index.
     idempotency_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    # A7 addition — `kind` alone can't tell a creator monthly membership
+    # apart from a brand premium one (both are PaymentKind.MEMBERSHIP), so
+    # the webhook handler needs this to know which tier/duration to grant.
+    plan_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
     raw_webhook_payload: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     status: Mapped[PaymentStatus] = mapped_column(
         Enum(PaymentStatus, native_enum=False, create_constraint=True, length=50),

@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web-dev",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@brandkotha/web", "run", "dev"],
+      "port": 3000
+    },
+    {
+      "name": "api-dev",
+      "runtimeExecutable": "make",
+      "runtimeArgs": ["api-dev"],
+      "port": 8000
+    }
+  ]
+}

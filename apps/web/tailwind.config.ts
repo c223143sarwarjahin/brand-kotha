@@ -17,22 +17,34 @@ const config: Config = {
     },
     extend: {
       colors: {
-        brand: {
-          50: "#f0fdf4",
-          100: "#dcfce7",
-          500: "#22c55e",
-          600: "#16a34a",
-          700: "#15803d",
-          900: "#14532d",
+        // Matches the prototype's own token values exactly
+        // (docs/brandkotha_bangladesh_s_1_brand_creator_collaboration_marketplace_ui_ux_prototype.html)
+        emerald: {
+          50: "#ecfdf5",
+          100: "#d1fae5",
+          200: "#a7f3d0",
+          500: "#10b981",
+          600: "#059669",
+          700: "#047857",
+          900: "#064e3b",
         },
-        kotha: {
-          primary: "#0F172A", // Deep Navy
-          accent: "#2563EB",  // Electric Blue
-          surface: "#F8FAFC",
-        }
+        ink: {
+          900: "#0f172a",
+          800: "#1e293b",
+          700: "#334155",
+          500: "#64748b",
+          400: "#94a3b8",
+        },
+        surface: {
+          page: "#f5f5f4",
+          card: "#fafaf9",
+        },
       },
       fontFamily: {
-        sans: ["Inter", "Noto Sans Bengali", "sans-serif"],
+        // Matches the prototype: Inter is the base body font, Plus Jakarta
+        // Sans is reserved for headings via the `font-display` utility.
+        sans: ["Inter", "Noto Sans Bengali", "system-ui", "sans-serif"],
+        display: ["Plus Jakarta Sans", "Inter", "sans-serif"],
       },
     },
   },
@@ -40,4 +52,3 @@ const config: Config = {
 };
 
 export default config;
-

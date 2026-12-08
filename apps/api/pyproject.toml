@@ -43,6 +43,7 @@ dev = [
     "mypy>=1.13.0",
     "bandit>=1.7.10",
     "pip-audit>=2.7.3",
+    "httpx-ws>=0.10.0",
 ]
 
 [tool.ruff]

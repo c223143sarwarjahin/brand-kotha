@@ -1,9 +1,9 @@
 .PHONY: help dev dev-no-redis docker-up docker-down docker-logs api-dev web-dev db-migrate db-makemigrations seed create-admin test lint security codegen clean setup
 
-# Python / venv helper
-PYTHON_BIN = $(shell if [ -f apps/api/.venv/bin/python3 ]; then echo "apps/api/.venv/bin/python3"; else echo "python3"; fi)
-UVICORN_BIN = $(shell if [ -f apps/api/.venv/bin/uvicorn ]; then echo "apps/api/.venv/bin/uvicorn"; else echo "python3 -m uvicorn"; fi)
-ALEMBIC_BIN = $(shell if [ -f apps/api/.venv/bin/alembic ]; then echo "apps/api/.venv/bin/alembic"; else echo "alembic"; fi)
+# Python / venv helper (paths are relative to apps/api/ after cd)
+PYTHON_BIN = $(shell if [ -f apps/api/.venv/bin/python3 ]; then echo ".venv/bin/python3"; else echo "python3"; fi)
+UVICORN_BIN = $(shell if [ -f apps/api/.venv/bin/uvicorn ]; then echo ".venv/bin/uvicorn"; else echo "python3 -m uvicorn"; fi)
+ALEMBIC_BIN = $(shell if [ -f apps/api/.venv/bin/alembic ]; then echo ".venv/bin/alembic"; else echo "alembic"; fi)
 
 help:
 	@echo "========================================================================"

@@ -42,8 +42,10 @@ from app.core.redis import get_redis
 from app.core.security import create_access_token, get_password_hash
 from app.main import app
 from app.models.application import Application, ApplicationStatus
+from app.models.brand_profile import BrandProfile
 from app.models.campaign import Campaign, CampaignStatus, CampaignType
 from app.models.profile import PlatformEnum, Profile
+from app.models.settings import PlatformSettings
 from app.models.user import User, UserRole, UserStatus
 
 API_DIR = Path(__file__).resolve().parent.parent
@@ -85,6 +87,19 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
         await outer_transaction.rollback()
         await connection.close()
         await engine.dispose()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def platform_settings(db_session: AsyncSession) -> PlatformSettings:
+    """The singleton `platform_settings` row — in production it's created
+    by `make seed`/`create_admin`, never by a migration, so the test DB
+    never has it unless a fixture puts it there. Autouse: `require_active_
+    membership` (A2) and billing (A7) both depend on this row existing
+    the moment `charge_enabled` is read, for every authenticated request."""
+    row = PlatformSettings(id=1)
+    db_session.add(row)
+    await db_session.flush()
+    return row
 
 
 @pytest_asyncio.fixture
@@ -163,11 +178,12 @@ def profile_factory(
         platform: PlatformEnum = PlatformEnum.INSTAGRAM,
         followers_count: int = 25_000,
         rate_or_budget_bdt: int = 10_000,
+        handle: str | None = None,
     ) -> Profile:
         profile = Profile(
             id=user.id,
             display_name=user.email.split("@")[0],
-            handle=f"@{uuid.uuid4().hex[:12]}",
+            handle=handle or f"@{uuid.uuid4().hex[:12]}",
             niche=niche,
             platform=platform,
             followers_count=followers_count,
@@ -176,6 +192,32 @@ def profile_factory(
         db_session.add(profile)
         await db_session.flush()
         return profile
+
+    return _create
+
+
+@pytest_asyncio.fixture
+def brand_profile_factory(
+    db_session: AsyncSession,
+) -> Callable[..., Awaitable[BrandProfile]]:
+    async def _create(
+        *,
+        user: User,
+        brand_name: str | None = None,
+        industry: str = "Beauty",
+        budget_min_bdt: int = 5_000,
+        budget_max_bdt: int = 25_000,
+    ) -> BrandProfile:
+        brand_profile = BrandProfile(
+            id=user.id,
+            brand_name=brand_name or user.email.split("@")[0],
+            industry=industry,
+            budget_min_bdt=budget_min_bdt,
+            budget_max_bdt=budget_max_bdt,
+        )
+        db_session.add(brand_profile)
+        await db_session.flush()
+        return brand_profile
 
     return _create
 
@@ -265,8 +307,16 @@ async def _authed_client(
 
 
 @pytest_asyncio.fixture
-async def creator_user(user_factory: Callable[..., Awaitable[User]]) -> User:
-    return await user_factory(role=UserRole.CREATOR)
+async def creator_user(
+    user_factory: Callable[..., Awaitable[User]],
+    profile_factory: Callable[..., Awaitable[Profile]],
+) -> User:
+    # Every CREATOR has a Profile row from the moment they register (A2) —
+    # mirrored here so every module's tests see the same invariant real
+    # traffic does, rather than each test file re-deriving it ad hoc.
+    user = await user_factory(role=UserRole.CREATOR)
+    await profile_factory(user=user)
+    return user
 
 
 @pytest_asyncio.fixture
@@ -278,8 +328,13 @@ async def creator_client(
 
 
 @pytest_asyncio.fixture
-async def brand_user(user_factory: Callable[..., Awaitable[User]]) -> User:
-    return await user_factory(role=UserRole.BRAND)
+async def brand_user(
+    user_factory: Callable[..., Awaitable[User]],
+    brand_profile_factory: Callable[..., Awaitable[BrandProfile]],
+) -> User:
+    user = await user_factory(role=UserRole.BRAND)
+    await brand_profile_factory(user=user)
+    return user
 
 
 @pytest_asyncio.fixture
@@ -291,8 +346,13 @@ async def brand_client(
 
 
 @pytest_asyncio.fixture
-async def second_brand_user(user_factory: Callable[..., Awaitable[User]]) -> User:
-    return await user_factory(role=UserRole.BRAND)
+async def second_brand_user(
+    user_factory: Callable[..., Awaitable[User]],
+    brand_profile_factory: Callable[..., Awaitable[BrandProfile]],
+) -> User:
+    user = await user_factory(role=UserRole.BRAND)
+    await brand_profile_factory(user=user)
+    return user
 
 
 @pytest_asyncio.fixture
