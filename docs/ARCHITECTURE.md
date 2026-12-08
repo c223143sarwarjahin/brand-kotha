@@ -17,7 +17,7 @@ brand-kotha/
 │   └── web/                 # Next.js 15 (App Router, Tailwind CSS, TypeScript)
 ├── packages/
 │   └── api-client/          # Auto-generated typed TypeScript SDK (@brandkotha/api-client)
-├── docker/                  # Local PostgreSQL 16 & Redis 7 container configs
+├── docker/                  # Local PostgreSQL 16, Redis 7, LocalStack S3 & Mailpit container configs
 ├── docs/                    # PRD, TRD v2.0, UI/UX Prototype, Screenshots & Logs
 │   ├── BrandKotha_PRD_and_TRD_v2.md
 │   ├── BrandKotha_PRD_and_TRD_v2.pdf
@@ -37,7 +37,7 @@ brand-kotha/
 ### ADR 001: Modular Monolith vs. Microservices
 * **Decision:** Implement a Clean Layered Modular Monolith with FastAPI.
 * **Context:** Over-distributing into microservices adds distributed transaction complexity, network serialization latency, and deployment friction that harms fast MVP iteration in Bangladesh.
-* **Consequence:** Clean domain boundaries (`auth`, `profiles`, `campaigns`, `pitches`, `chat`, `reviews`, `billing`, `admin`) exist as in-memory Python packages with zero network overhead. Background work is offloaded asynchronously to Celery workers via Redis.
+* **Consequence:** Clean domain boundaries (`auth`, `profiles`, `campaigns`, `pitches`, `chat`, `reviews`, `billing`, `admin`) exist as in-memory Python packages with zero network overhead. **Amendment (ADR 009):** background work runs via FastAPI `BackgroundTasks` and a cron-driven admin endpoint, not Celery — Render's free tier has no background workers at all, and nothing in a `charge_enabled=False` trial needs a broker. Celery returns with monetization.
 
 ### ADR 002: Single Source of Truth for API Contracts
 * **Decision:** FastAPI Pydantic v2 models define all API requests, responses, and error shapes.
@@ -91,16 +91,31 @@ Primary keys utilize time-ordered **UUIDv7** for indexing locality and zero ID-g
 
 | Entity | Primary Key | Key Foreign Keys & Indexes | Core Invariants & Rules |
 | :--- | :--- | :--- | :--- |
-| `users` | `id` (UUID PK) | Index: `(role, status)` | `UNIQUE(email)`, `UNIQUE(phone)`. Argon2id password hashes. |
-| `profiles` | `id` (UUID PK) | FK $\rightarrow$ `users.id` (1:1 cascade) | `UNIQUE(handle)`. Composite index on `(niche, platform, rate, followers)`. |
-| `campaigns` | `id` (UUID PK) | FK $\rightarrow$ `users.id` (`brand_id`) | Composite search index on `(status, category, platform, budget)`. |
-| `applications` | `id` (UUID PK) | FK $\rightarrow$ `campaigns.id`, FK $\rightarrow$ `users.id` | **Single-Pitch Invariant:** `UNIQUE(campaign_id, creator_id)`. |
+| `users` | `id` (UUID PK) | Index: `(role, status)` | `UNIQUE(email)`, `UNIQUE(phone)`. Argon2id password hashes. CHECK-constrained `role`/`status` (A1). |
+| `profiles` | `id` (UUID PK) | FK $\rightarrow$ `users.id` (1:1 cascade) | `UNIQUE(handle)`. Composite index on `(niche, platform, rate, followers)` + GIN trigram on `(display_name, handle)` (A1). Creator-shaped only (ADR 007) — has `created_at`/`updated_at` since A1. |
+| `brand_profiles` | `id` (UUID PK) | FK $\rightarrow$ `users.id` (1:1 cascade) | ADR 007 — brands get their own table instead of nullable placeholder columns on `profiles`. GIN trigram on `brand_name`. |
+| `campaigns` | `id` (UUID PK) | FK $\rightarrow$ `users.id` (`brand_id`) | Composite search index on `(status, category, platform, featured_until DESC NULLS LAST, budget DESC)` + GIN trigram on `title`. |
+| `applications` | `id` (UUID PK) | FK $\rightarrow$ `campaigns.id`, FK $\rightarrow$ `users.id` | **Single-Pitch Invariant:** `UNIQUE(campaign_id, creator_id)`. `deliverable_status` (A1) gates reviews (ADR 005), capped at 2 revisions before dispute escalation. |
 | `conversations`| `id` (UUID PK) | FK $\rightarrow$ `users.id` (`user_one_id`, `user_two_id`) | **Canonical Pair Invariant:** `CHECK(user_one_id < user_two_id)` & `UNIQUE(user_one_id, user_two_id)`. |
 | `messages` | `id` (UUID PK) | FK $\rightarrow$ `conversations.id`, FK $\rightarrow$ `users.id` | Partial Index: `WHERE read_at IS NULL` for instant unread badge counts. |
 | `reviews` | `id` (UUID PK) | FK $\rightarrow$ `applications.id` | **1 Review Per Side:** `UNIQUE(application_id, from_user_id)`. Gated on an `APPROVED` deliverable (ADR 005). |
 | `payments` | `id` (UUID PK) | FK $\rightarrow$ `users.id` | `UNIQUE(gateway_provider, gateway_trx_id)`, `UNIQUE(idempotency_key)`. |
-| `platform_settings` | `id` (INT PK) | Singleton constraint: `CHECK(id = 1)` | Stores `charge_enabled`, commission %, lead fee, and tier rates. |
-| `audit_logs` | `id` (UUID PK) | Index: `(created_at, actor_id)` | Append-only immutable log for all administrative modifications. |
+| `platform_settings` | `id` (INT PK) | Singleton constraint: `CHECK(id = 1)` | Stores `charge_enabled`, commission %, lead fee, membership tiers, and (A1) boost/banner/badge prices — the only source of truth (ADR 004). |
+| `audit_logs` | `id` (UUID PK) | Index: `(created_at, actor_id)`, `(actor_id)` | Append-only immutable log — no `updated_at` (A1 fixed the drift that made this claim false). |
+| `disputes` | `id` (UUID PK) | FK $\rightarrow$ `applications.id`, FK $\rightarrow$ `users.id` (`raised_by_id`) | The 2-revision escalation path's landing table (A1); the moderation workflow itself is a later phase. |
+| `user_blocks` | `id` (UUID PK) | FK $\rightarrow$ `users.id` ×2 | `UNIQUE(blocker_id, blocked_id)`, `CHECK(blocker_id <> blocked_id)`. Enforced at both REST and WS boundaries. |
+| `shortlists` | `id` (UUID PK) | FK $\rightarrow$ `users.id` ×2 (`brand_id`, `creator_id`) | `UNIQUE(brand_id, creator_id)` — a brand bookmarking a creator. |
+| `analytics_events` | `id` (UUID PK) | Index: `(event_type, created_at)`, `(actor_id, created_at)` | PRD §10's ten funnel events. Written fire-and-forget off the request path — never a synchronous insert on a hot read path. |
+
+### Migration policy (expand/contract) — how TRD §15's zero-downtime claim stays true
+
+Every migration after `002_prototype_alignment` follows this, not just the ones that happen to remember to:
+
+1. **Add, don't rename.** A column or table rename is always two migrations: add the new one, backfill it, drop the old one once nothing reads it. Renaming in place breaks any running instance still holding the old name mid-deploy.
+2. **A new `NOT NULL` column needs either a `server_default` or a three-step expand/contract.** A `server_default` makes `ADD COLUMN ... NOT NULL` a metadata-only change on Postgres 11+ (what `002` does throughout). Without one — a value that must be *computed* per row, not a constant — add it nullable, run a backfill `UPDATE` in the same or a follow-up migration, then enforce `NOT NULL` in a *later* migration once every row has a value.
+3. **Alembic does not autogenerate CHECK constraints — ever**, for a brand-new table or an existing one (confirmed empirically while building `002`: `op.create_table`/`op.add_column` with an `Enum(create_constraint=True)` column does *not* emit the constraint on its own). Add it explicitly with `op.create_check_constraint(...)` and verify it landed with `alembic check` plus a direct look at `pg_constraint`.
+4. **`CREATE EXTENSION`, not the Postgres init script**, for anything a GIN/trigram index depends on. `docker/postgres/init-extensions.sql` never runs in CI service containers or on Neon.
+5. **One migration, one author.** Splitting a single revision across people is a merge-conflict factory — `002` deliberately bundles everything A1 needed in one file.
 
 ---
 
@@ -125,20 +140,23 @@ Primary keys utilize time-ordered **UUIDv7** for indexing locality and zero ID-g
 
 ## 6. Implementation Status & Upcoming Sprint Roadmap
 
-### Current Status (Baseline Scaffolding Complete)
+### Current Status (Phases A0–A1 complete)
 | Component | Implementation Status | Notes |
 | :--- | :--- | :--- |
-| **Database Schema** | **Applied & Active** | Alembic migration `001_initial_schema.py` executed on PostgreSQL 16. |
-| **Matching Engine** | **Completed & Tested** | Pure Python 50/25/25 scoring engine verified with unit test suite. |
-| **Health & Core API** | **Active** | `/api/v1/health/live` and `/ready` endpoints returning HTTP 200. |
-| **Web Frontend** | **Scaffolded (Static Mockups)** | Next.js 15 pages render initial UI mockups; align palette/components with the emerald/teal UI/UX v2.0 prototype. |
+| **Toolchain & CI** | **Complete (A0)** | `uv` + Python 3.12 pinned, committed lockfile, pytest integration harness, GitHub Actions CI, full RFC 7807 contract, production boot guard, `structlog`, hardened non-root Docker image. |
+| **Protocol stubs** | **Complete (A0)** | `EmailProvider`, `MediaStorage`, `PaymentGateway` (+ `MockSandboxGateway`), and the audit-row writer — real adapters can land without blocking on Sarwar's later phases. |
+| **Database Schema** | **Applied & Active** | `001_initial_schema` + `002_prototype_alignment` (A1) on PostgreSQL 16: true UUIDv7 PKs, `brand_profiles`, `disputes`/`user_blocks`/`shortlists`/`analytics_events`, the full `001` enum/index drift repair, `pg_trgm` GIN indexes, and the SQL match-score expression with parity fixtures. |
+| **Seed data** | **Complete (A1)** | `make seed` (idempotent — verified across repeated runs) and `make create-admin`. |
+| **Matching Engine** | **Completed & Tested** | Pure Python 50/25/25 scoring engine, plus a SQL mirror proven equal to it across every boundary case (A1). |
+| **Health & Core API** | **Active** | `/api/v1/health/live` and a real `/health/ready` (DB + Redis checks, 503 when degraded). |
+| **Web Frontend** | **Scaffolded (Static Mockups)** | Next.js 15 pages render initial UI mockups; align palette/components with the emerald/teal UI/UX v2.0 prototype (Track B, not yet started). |
 | **UI/UX Prototype v2.0** | **Completed & Verified** | 30-screen interactive HTML prototype (`docs/`) covering Public, Brand, Creator, and Admin portals + 60 Desktop/Mobile screenshots (`docs/screenshots/`). |
-| **Docker Services** | **Operational** | PostgreSQL 16 and Redis 7 healthy in Docker Desktop. |
+| **Docker Services** | **Operational** | PostgreSQL 16, Redis 7, LocalStack S3 and Mailpit healthy in Docker Desktop. |
 
 ### Next Sprint Tasks (Full 12-Phase Roadmap: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md))
 
 > ✅ **Plan v3.0 is current.** The roadmap was rewritten after the senior review in [IMPLEMENTATION_PLAN_REVIEW.md](IMPLEMENTATION_PLAN_REVIEW.md) (6 blockers / 12 high / 18 medium). All four blocking decisions are now recorded as ADR 005–009 above. The serial 12-phase sequence has been replaced by parallel backend (A0–A8) and frontend (B0–B4) tracks plus a staging phase, and Celery/Web Push are explicitly deferred to R1.1. The summary below is superseded by [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) §4.
-1. **Phase 0–1 (Tooling & Schema Migration `002`):** Upgrade `/health/ready`, switch to true UUIDv7 (`uuid6`), add MinIO/Mailpit to Docker, and apply `002_prototype_alignment` (`deadline`, `dos`, `donts`, `references`, `screening_question`, `city`, `proof_url`, `disputes`, `failed_jobs`, `user_blocks`, `shortlists`, `notifications`, `analytics_events`).
+1. **Phase 0–1 (Tooling & Schema Migration `002`):** Upgrade `/health/ready`, switch to true UUIDv7 (`uuid6`), add LocalStack S3/Mailpit to Docker, and apply `002_prototype_alignment` (`deadline`, `dos`, `donts`, `references`, `screening_question`, `city`, `proof_url`, `disputes`, `failed_jobs`, `user_blocks`, `shortlists`, `notifications`, `analytics_events`).
 2. **Phase 2–5 (Core Marketplace APIs):** Implement `auth` (Argon2id + rotating Redis-backed refresh tokens + paywall guard), `profiles` + `media` (EXIF-stripped presigned uploads), `campaigns` + `pitches` (`SELECT ... FOR UPDATE`), `collaborations`, `reviews`, and `moderation`.
 3. **Phase 6–8 (Realtime, Billing & Admin):** Implement `/api/v1/ws/chat` (Redis Pub/Sub), Celery workers/Beat, feature-flagged BD billing adapters (`SSLCommerz`, `bKash`, `aamarPay`, `MockSandbox`), Admin endpoints, and `make codegen`.
 4. **Phase 9–12 (UI/UX v2.0 Port & Go-Live):** Port all 30 emerald/teal screens into Next.js 15 (`apps/web`) with TanStack Query v5, verify 375px/1440px parity against `docs/screenshots/`, wire GitHub Actions CI/CD, and complete security/ops sign-off.

@@ -13,21 +13,24 @@ A dedicated, mobile-first two-sided freelancing and PR collaboration marketplace
 ## 📌 Current Project Status
 
 > **Note for Developers & Teammates:**  
-> The project is currently at the **Architectural Scaffolding & Database Baseline** stage:
-> * **Backend:** PostgreSQL 16 database models (8 tables) and Alembic migration `001_initial_schema` are active and applied. The core configuration, Argon2id security helpers, and the 50/25/25 Matching Engine are implemented and unit-tested. The API currently exposes `/` and `/api/v1/health` checks.
-> * **Frontend:** The Next.js 15 mobile-first web app is structured with App Router layouts and routes (`/`, `/campaigns`, `/creators`, `/login`, `/register`, `/admin`) using initial static mockup data. A complete **30-screen interactive UI/UX v2.0 prototype** (`docs/brandkotha_bangladesh_s_1_brand_creator_collaboration_marketplace_ui_ux_prototype.html`) and **60 Desktop/Mobile screenshots** (`docs/screenshots/`) are now finalized as the visual reference for Sprint 2.
-> * **Next Sprint:** Extending DB models with prototype brief/deliverable fields, implementing domain REST endpoints (`/api/v1/auth`, `/api/v1/campaigns`, `/api/v1/creators`, `/api/v1/pitches`), and porting the UI/UX v2.0 design system into `apps/web` with live TanStack Query calls.
+> The project is executing [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) v3.0 — parallel backend (A0–A8) and frontend (B0–B4) tracks. Current state:
+> * **Sarwar Jahin's entire critical-path scope (backend A0–A8, frontend B0–B4) is complete and live-verified against the real local stack** — not against mocks. Backend: full `/auth`, `/profiles`, `/campaigns`, `/pitches` (incl. the brand-wide aggregate `GET /pitches`), `/reviews`, `/chat` (REST + ticketed WebSocket), `/billing`, and `/admin` modules, 158 passing tests, clean `ruff`/`mypy`/`bandit`/`pip-audit`. Frontend: the full creator portal, brand portal, and admin portal, plus auth/onboarding — 33 routes, clean `tsc`/`next build` — each screen built and manually verified against its prototype screenshot (`docs/screenshots/`) with a real seeded account and the real Postgres/Redis stack, including the three-screen admin approval/suspend/verify flows and the brand campaign-brief-to-live-listing round trip.
+> * **Explicitly out of scope here (per [WORK_ALLOCATION.md](docs/WORK_ALLOCATION.md)):** Akash's discovery/media/moderation screens, Kalpona's shortlists/analytics/notifications/scheduled-jobs/audit-viewer, Rawfun's 3 real payment-gateway adapters, legal pages, and landing-copy polish — all left exactly on their documented graceful-degradation fallback (`MockSandboxGateway`, console email, etc.), with no dead nav links added for screens that don't exist yet.
+> * **Phase C (cloud deployment) and the external parts of D are not yet executed** — provisioning Render/Neon/Cloudflare/R2/Resend needs real third-party accounts, which is a deliberate stop point for direct sign-off rather than something done unilaterally.
+> * Phase-by-phase ownership and sequencing: [WORK_ALLOCATION.md](docs/WORK_ALLOCATION.md). Dated engineering history: [sarwar_logs.md](docs/sarwar_logs.md).
 
 ---
 
 ## 👥 Engineering Team (Team A)
 
+Full phase-level ownership (what each person owns end to end, and what the product does if a piece hasn't landed yet) is in **[WORK_ALLOCATION.md](docs/WORK_ALLOCATION.md)**.
+
 | Name | Role / Focus Area |
 | :--- | :--- |
-| **Kalpona Koly** | Frontend Architecture, UI/UX & Responsive Components |
-| **Mahir Tajuar Akash** | Database Design, Schema Migrations & Data Integrity |
-| **Rawfun Shovon** | Real-time Messaging, WebSockets & Background Workers |
-| **Sarwar Jahin** | Backend Core, Security Architecture & DevOps CI/CD |
+| **Sarwar Jahin** | Owns the complete critical path: foundation, schema, auth, the marketplace loop, chat, billing core, admin core, design system, and deployment |
+| **Mahir Tajuar Akash** | `media`, `discovery`, `shortlists`, `moderation` modules end to end; SSLCommerz + aamarPay gateway adapters |
+| **Kalpona Koly** | `analytics` module, seed data & test factories, landing content, 30-screen parity audit, legal pages |
+| **Rawfun Shovon** | `notifications` module, scheduled jobs, `audit` viewer, bKash gateway adapter, Playwright/accessibility/load testing |
 
 ---
 
@@ -40,7 +43,7 @@ brand-kotha/
 │   └── web/                 # Next.js 15 (App Router, Tailwind CSS, Zustand)
 ├── packages/
 │   └── api-client/          # Auto-generated TypeScript API SDK (@brandkotha/api-client)
-├── docker/                  # Docker Compose (PostgreSQL 16, Redis 7, Dev Containers)
+├── docker/                  # Docker Compose (PostgreSQL 16, Redis 7, LocalStack S3, Mailpit, Dev Containers)
 ├── docs/                    # Official PRD, TRD v2.0, UI/UX Prototype, Screenshots & Logs
 │   ├── BrandKotha_PRD_and_TRD_v2.md
 │   ├── BrandKotha_PRD_and_TRD_v2.pdf
@@ -68,9 +71,9 @@ Before running the project, ensure you have:
   npm install -g pnpm
   pnpm -v   # Verified: 12.x
   ```
-* **Python 3.12+** (For local backend development):
+* **[`uv`](https://docs.astral.sh/uv/)** (For local backend development — manages its own pinned Python 3.12, no system Python version to worry about):
   ```bash
-  python3 --version   # Should be >= 3.12.0
+  uv --version
   ```
 * **Docker & Docker Compose** *(Optional — only needed if using Docker options)*:
   * [Install Docker Desktop](https://docs.docker.com/get-docker/)
@@ -118,17 +121,15 @@ Run this to have PostgreSQL 16 and Redis 7 managed effortlessly by Docker, while
 cp .env.example .env
 pnpm install
 
-# 2. Setup Python virtual environment & install dependencies
-python3 -m venv apps/api/.venv
-source apps/api/.venv/bin/activate
-pip install -r apps/api/requirements.txt
-deactivate
+# 2. Install Python 3.12 (isolated, via uv) & sync backend dependencies
+#    from the committed lockfile — reproduces the exact environment.
+cd apps/api && uv python install 3.12 && uv sync --frozen && cd ../..
 
-# 3. Start PostgreSQL 16 & Redis 7 in Docker
-docker compose -f docker/docker-compose.yml up -d postgres redis
+# 3. Start PostgreSQL 16, Redis 7, LocalStack S3 & Mailpit in Docker
+docker compose -f docker/docker-compose.yml up -d postgres redis localstack mailpit
 
 # 4. Apply database migrations to PostgreSQL
-cd apps/api && .venv/bin/alembic upgrade head && cd ../..
+cd apps/api && uv run alembic upgrade head && cd ../..
 
 # 5. Run the apps locally
 # Terminal 1 (Backend API):
@@ -172,14 +173,13 @@ GRANT ALL PRIVILEGES ON DATABASE brandkotha_db TO brandkotha_user;
 
 #### 3. Setup Python Backend Environment:
 ```bash
-# Create and activate virtual environment
-python3 -m venv apps/api/.venv
-source apps/api/.venv/bin/activate
-pip install -r apps/api/requirements.txt
+# uv installs and pins its own Python 3.12 — no system Python version to manage
+cd apps/api
+uv python install 3.12
+uv sync --frozen
 
 # Run initial Alembic migrations against local Postgres
-cd apps/api
-alembic upgrade head
+uv run alembic upgrade head
 cd ../..
 ```
 
@@ -192,7 +192,7 @@ pnpm install
 * **Start FastAPI Backend (Terminal 1):**
   ```bash
   make api-dev
-  # Or: cd apps/api && .venv/bin/uvicorn app.main:app --reload --port 8000
+  # Or: cd apps/api && uv run uvicorn app.main:app --reload --port 8000
   ```
 * **Start Next.js Frontend (Terminal 2):**
   ```bash
@@ -213,7 +213,8 @@ pnpm install
 | `make api-dev` | Start only the FastAPI backend standalone (`http://localhost:8000`) |
 | `make web-dev` | Start only the Next.js frontend standalone (`http://localhost:3000`) |
 | `make test` | Run backend Pytest unit tests and frontend typechecks |
-| `make lint` | Run Ruff (Python linter/formatter) and ESLint (Next.js) |
+| `make lint` | Run Ruff (check + format) and mypy (Python), and ESLint (Next.js) |
+| `make security` | Run `bandit` (static security scan) and `pip-audit` (dependency CVEs) |
 | `make db-migrate` | Apply latest Alembic database migrations |
 | `make db-makemigrations` | Auto-generate a new Alembic migration based on model changes |
 | `make codegen` | Export FastAPI `/openapi.json` and regenerate TypeScript API client |
@@ -230,9 +231,9 @@ Located in [`apps/api/app/modules/matching/engine.py`](apps/api/app/modules/matc
 * **Budget & Rate Fit (25 Points):** $+25$ if creator rate $\le$ campaign budget; $+12$ if within $20\%$ negotiable threshold; $0$ otherwise.
 
 ### 2. Built-in Monetization Switch (`charge_enabled`)
-* Located in `.env` and database singleton `platform_settings`:
-  * `CHARGE_ENABLED=False` $\rightarrow$ Platform runs 100% free during trial cohorts to build search liquidity in Dhaka & Chattogram.
-  * `CHARGE_ENABLED=True` $\rightarrow$ Activates paywall for creator/brand monthly subscriptions, profile/campaign boosts, and transaction commissions via bKash, SSLCommerz, and aamarPay.
+* **The `platform_settings` database singleton is the only source of truth** (ADR 004) — there is deliberately no `CHARGE_ENABLED` env var; the admin settings screen toggles it live, with the change taking effect within one request via a Redis-cached read.
+  * `charge_enabled = false` $\rightarrow$ Platform runs 100% free during trial cohorts to build search liquidity in Dhaka & Chattogram.
+  * `charge_enabled = true` $\rightarrow$ Activates paywall for creator/brand monthly subscriptions, profile/campaign boosts, and transaction commissions via bKash, SSLCommerz, and aamarPay.
 
 ### 3. Dedicated Admin Panel
 * Located inside the web app at [`/admin`](http://localhost:3000/admin).

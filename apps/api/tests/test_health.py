@@ -1,9 +1,8 @@
-import pytest
-from httpx import AsyncClient, ASGITransport
+from httpx import ASGITransport, AsyncClient
+
 from app.main import app
 
 
-@pytest.mark.asyncio
 async def test_health_liveness():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -14,7 +13,6 @@ async def test_health_liveness():
         assert data["service"] == "brandkotha-api"
 
 
-@pytest.mark.asyncio
 async def test_root_endpoint():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -24,3 +22,23 @@ async def test_root_endpoint():
         assert data["name"] == "BrandKotha"
         assert data["status"] == "healthy"
 
+
+async def test_readiness_ok_when_database_and_redis_are_up(client):
+    response = await client.get("/api/v1/health/ready")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "ready"
+    assert data["database"] == "ok"
+    assert data["cache"] == "ok"
+
+
+async def test_readiness_returns_503_when_redis_is_unreachable(client, monkeypatch):
+    from app.core import config
+
+    monkeypatch.setattr(config.settings, "REDIS_URL", "redis://localhost:1/0")
+    response = await client.get("/api/v1/health/ready")
+    assert response.status_code == 503
+    data = response.json()
+    assert data["status"] == "degraded"
+    assert data["cache"] == "unreachable"
+    assert data["database"] == "ok"

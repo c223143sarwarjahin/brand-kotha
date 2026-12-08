@@ -6,23 +6,44 @@ authors = [
     { name = "Team A (Kalpona Koly, Mahir Tajuar Akash, Rawfun Shovon, Sarwar Jahin)" }
 ]
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.6.0",
-    "sqlalchemy>=2.0.36",
+    "sqlalchemy[asyncio]>=2.0.36",
     "asyncpg>=0.30.0",
     "psycopg2-binary>=2.9.9",
     "alembic>=1.14.0",
+    "uuid6>=2024.7.10",
     "redis>=5.2.0",
-    "celery>=5.4.0",
-    "passlib[argon2]>=1.7.4",
-    "argon2-cffi>=23.1.0",
-    "python-jose[cryptography]>=3.3.0",
+    "pwdlib[argon2]>=0.2.1",
+    "pyjwt[crypto]>=2.9.0",
+    "nh3>=0.2.18",
     "python-multipart>=0.0.17",
-    "structlog>=24.4.0"
+    "boto3>=1.35.0",
+    "pillow>=11.0.0",
+    "python-magic>=0.4.27",
+    "httpx>=0.27.2",
+    "aiosmtplib>=3.0.2",
+    "structlog>=24.4.0",
+    "prometheus-fastapi-instrumentator>=7.0.0",
+    "sentry-sdk>=2.17.0",
+    "email-validator>=2.4.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.3",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "fakeredis>=2.26.0",
+    "ruff>=0.7.2",
+    "mypy>=1.13.0",
+    "bandit>=1.7.10",
+    "pip-audit>=2.7.3",
+    "httpx-ws>=0.10.0",
 ]
 
 [tool.ruff]
@@ -31,10 +52,43 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "B", "UP", "ASYNC"]
-ignore = ["B008"]
+# B008: FastAPI's Depends()/Query() in a default arg is the framework's own idiom.
+# UP042: our (str, enum.Enum) members are deliberate — SQLAlchemy's
+#   Enum(native_enum=False) and JWT payload encoding both lean on plain str
+#   equality/serialization, which StrEnum does not change but isn't worth
+#   the churn of touching every model file to prove.
+# N818: ProblemDetailException names an RFC 7807 "problem detail" object,
+#   not a Python exception category — the Error suffix would misname it.
+ignore = ["B008", "UP042", "N818"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# "session" (not "function"): app.core.database creates one module-level
+# asyncpg engine/pool at import time, exactly as it does in a real running
+# process. A function-scoped loop would hand that same pool to a fresh
+# event loop every test and asyncpg's connections would start failing
+# with "Event loop is closed".
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+pythonpath = ["."]
 
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+
+[[tool.mypy.overrides]]
+module = "alembic.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "nh3.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "magic.*"
+ignore_missing_imports = true

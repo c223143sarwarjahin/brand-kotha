@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -34,6 +32,52 @@ services:
       timeout: 3s
       retries: 5
 
+  # S3-compatible object storage, dev-only stand-in for Cloudflare R2
+  # (Akash's MediaStorage adapter targets this locally and R2 in deploy).
+  #
+  # NOTE: the plan originally named MinIO here. As of this writing, MinIO's
+  # container images are gone from Docker Hub, `quay.io/minio/minio` now
+  # requires an authenticated pull, and the dl.min.io binary endpoints
+  # return 410 Gone — their free/anonymous distribution has been pulled.
+  # LocalStack's S3 service is the free, anonymously-pullable, genuinely
+  # SigV4-compatible replacement; the boto3 adapter code is unaffected
+  # since it only needs an S3-compatible endpoint_url.
+  # Pinned to 4.0 deliberately: `latest`/`stable` now resolve to a build
+  # that refuses to start without a LOCALSTACK_AUTH_TOKEN (paid tier).
+  # 4.0 is confirmed "edition": "community" — free, no license required.
+  localstack:
+    image: localstack/localstack:4.0
+    container_name: brandkotha-localstack
+    restart: always
+    environment:
+      SERVICES: s3
+      DEFAULT_REGION: ${S3_REGION:-us-east-1}
+    ports:
+      - "${LOCALSTACK_PORT:-4566}:4566"
+    volumes:
+      - localstack_data:/var/lib/localstack
+      - ./localstack/init-s3.sh:/etc/localstack/init/ready.d/init-s3.sh
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # SMTP catcher — the Mailpit EmailProvider stub delivers here so every
+  # transactional email can be inspected without a Resend/Brevo key.
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: brandkotha-mailpit
+    restart: always
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8025/livez"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   api:
     build:
       context: ../apps/api
@@ -46,8 +90,14 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-brandkotha_user}:${POSTGRES_PASSWORD:-brandkotha_secret_password}@postgres:5432/${POSTGRES_DB:-brandkotha_db}
       SYNC_DATABASE_URL: postgresql://${POSTGRES_USER:-brandkotha_user}:${POSTGRES_PASSWORD:-brandkotha_secret_password}@postgres:5432/${POSTGRES_DB:-brandkotha_db}
       REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/1
-      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      MEDIA_PROVIDER: s3
+      S3_ENDPOINT_URL: http://localstack:4566
+      S3_BUCKET: ${S3_BUCKET:-brandkotha-media}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-test}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-test}
+      EMAIL_PROVIDER: mailpit
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
     ports:
       - "8000:8000"
     volumes:
@@ -56,6 +106,10 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+      mailpit:
         condition: service_healthy
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
@@ -82,4 +136,6 @@ volumes:
     name: brandkotha_postgres_data
   redis_data:
     name: brandkotha_redis_data
+  localstack_data:
+    name: brandkotha_localstack_data
 
